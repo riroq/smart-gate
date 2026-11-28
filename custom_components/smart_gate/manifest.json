@@ -1,0 +1,21 @@
+{
+  "domain": "smart_gate",
+  "name": "Smart Gate",
+  "version": "0.3.0",
+  "config_flow": true,
+  "dependencies": [
+    "http",
+    "frontend",
+    "panel_custom",
+    "websocket_api"
+  ],
+  "requirements": [
+    "qrcode==8.2"
+  ],
+  "iot_class": "local_push",
+  "codeowners": [
+    "@riroq"
+  ],
+  "documentation": "https://github.com/riroq/smart-gate",
+  "issue_tracker": "https://github.com/riroq/smart-gate/issues"
+}

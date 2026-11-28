@@ -1,1 +1,24 @@
-# smart-gate
+# Smart Gate 0.3.0 (wersja testowa)
+
+Integracja Home Assistant do zarządzania telefonami i przygotowania automatycznego otwierania bramy. **Nie steruje jeszcze bramą.** Nie podłączaj encji testowych do fizycznego sterowania.
+
+## Instalacja przez HACS
+
+Zrób kopię zapasową HA. W HACS wybierz menu ⋮ → Custom repositories, dodaj `https://github.com/riroq/smart-gate` w kategorii Integration, otwórz Smart Gate i pobierz. Uruchom ponownie HA. Jeśli integracja była już dodana, nie usuwaj jej ani pliku `.storage/smart_gate`. Jeśli nie, dodaj Smart Gate w Ustawienia → Urządzenia oraz usługi.
+
+## Konfiguracja
+
+Panel administratora Smart Gate: wybierz encję bramy, strefę bramy, strefę bezpieczeństwa/resetu oraz strefę domu, zewnętrzny adres HTTPS i interwał 1/2/5 s. Istniejący wybór strefy z 0.2.0 zostaje zachowany. Strefy bezpieczeństwa i domu wymagają potwierdzenia. Nie zmieniaj dotychczasowej automatyzacji.
+
+Parowanie przez jednorazowy 12-cyfrowy kod lub QR (5 min/1 h/24 h/7 dni). Możesz blokować i usuwać telefony oraz unieważniać zaproszenia. Telefon nie otrzymuje konta HA. Serwer nie przyjmuje surowych współrzędnych telefonu.
+
+## Zakres i ograniczenia
+
+0.3.0 dodaje trzy konfigurowalne strefy i metadane HACS. Zachowuje format magazynu i identyfikatory encji 0.2.0. Nie implementuje jeszcze logiki blokady ponownego otwarcia, obsługi Companion ani aplikacji Android. Raporty testowe mogą być fałszowane przez posiadacza klucza telefonu; nie są podstawą autoryzacji fizycznego otwarcia. Przed produkcyjnym wdrożeniem potrzebne są testy HA, aplikacji Android i zabezpieczeń (m.in. świeżość, powtórzenia, limity ruchu na brzegu sieci, bezpieczny stan bramy, zgoda użytkowników). Historia stanów może być zapisywana przez Recorder.
+
+## Protokół testowy
+
+POST /api/smart_gate/pair: JSON {"code":"..."}; zwraca id, token, interval, privacy, test_mode.
+POST /api/smart_gate/report: nagłówki X-Smart-Gate-Id, X-Smart-Gate-Key; JSON {"bluetooth_connected":true,"near_gate":false,"moving":true}. Opcjonalnie near_reset, near_home jako wartości logiczne. Odpowiedź zawiera geofence (zgodność z 0.2.0) oraz geofences (gate/reset/home). Brak GPS użytkownika w raportach. TLS musi być weryfikowany. Nie loguj kluczy ani zaproszeń.
+
+Nie testowano jeszcze integracji na działającym HA.
