@@ -22,7 +22,8 @@ from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.event import async_track_time_interval
 from datetime import timedelta
 from .protocol import digest, new_secret, valid_base, validate_report
-from .pairing import DURATIONS, PairLimiter, issue, consume, revoke, normalize_code
+from .pairing import DURATIONS, PairLimiter, issue, consume, revoke, normalize_code, reveal, prune, replace_code
+from .security import InviteVault, ReportSession, revision
 from .logic import number, in_zone, bluetooth_connected, evaluate
 from .companion import discover, validate_selection
 from datetime import datetime, timezone
@@ -37,7 +38,10 @@ class Manager:
     def __init__(self, hass, entry):
         self.hass = hass
         self.entry = entry
-        self.store = Store(hass, 1, DOMAIN)
+        self.store = Store(hass, 1, DOMAIN, private=True, atomic_writes=True)
+        self.key_store = Store(hass, 1, DOMAIN + "_key", private=True, atomic_writes=True)
+        self.vault = None
+        self.sessions = {}
         self.phones = {}
         self.settings = {"base": "", "gate": "", "zone": "zone.home", "zone_reset": "", "zone_home": "zone.home", "interval": 2, "gate_state_entity": "", "closed_state": "closed", "min_speed": 3.0, "max_accuracy": 25.0, "max_age": 15.0}
         self.pending = {}
@@ -54,7 +58,19 @@ class Manager:
             p.setdefault("locked", True)
             p.setdefault("source", "app")
         self.settings.update(data.get("settings", {}))
-        self.pending = {k:v for k,v in data.get("pending", {}).items() if v["expires"] > time.time()}
+        self.pending = data.get("pending", {})
+        dirty = prune(self.pending)
+        key_data = await self.key_store.async_load()
+        if key_data is None:
+            if any(v.get("sealed") for v in self.pending.values()):
+                self.pending = {k:v for k,v in self.pending.items() if not v.get("sealed")}
+                dirty = True
+                _LOGGER.warning("Smart Gate: missing local invitation key; encrypted invitations revoked")
+            key_data = {"key": InviteVault.generate_key()}
+            await self.key_store.async_save(key_data)
+        self.vault = InviteVault(key_data["key"])
+        if dirty:
+            await self.save()
 
     async def save(self):
         await self.store.async_save({"phones": self.phones, "settings": self.settings, "pending": self.pending})
@@ -63,7 +79,7 @@ class Manager:
         async_dispatcher_send(self.hass, SIGNAL)
 
     def public(self):
-        return {"settings": self.settings, "pending": [dict(v) for v in self.pending.values() if v["expires"] > time.time()], "phones": [dict(id=i, name=p["name"], enabled=p["enabled"], source=p.get("source","app"), locked=p.get("locked",True), last_simulated_open=p.get("last_simulated_open"), tracker=p.get("tracker"), bluetooth=p.get("bluetooth"), mac=p.get("mac"), diagnostics=self.diagnostics.get(i), online=self.fresh(i), report=self.reports.get(i, {}).get("data") if self.fresh(i) else None) for i,p in self.phones.items()]}
+        return {"settings": self.settings, "pending": [{"id":v["id"],"name":v["name"],"expires":v["expires"],"recoverable":bool(v.get("sealed"))} for v in self.pending.values() if v["expires"] > time.time()], "phones": [dict(id=i, name=p["name"], enabled=p["enabled"], source=p.get("source","app"), locked=p.get("locked",True), last_simulated_open=p.get("last_simulated_open"), tracker=p.get("tracker"), bluetooth=p.get("bluetooth"), mac=p.get("mac"), diagnostics=self.diagnostics.get(i), online=self.fresh(i), report=self.reports.get(i, {}).get("data") if self.fresh(i) else None) for i,p in self.phones.items()]}
 
     def fresh(self, i):
         return bool(self.phones.get(i, {}).get("enabled") and i in self.reports and time.monotonic()-self.reports[i]["at"] <= self.settings["max_age"])
@@ -74,6 +90,18 @@ class Manager:
         if zone is not None and all(k in zone.attributes for k in ("latitude", "longitude", "radius")):
             return {k:zone.attributes[k] for k in ("latitude", "longitude", "radius")}
         return None
+
+    def mobile_config(self, session):
+        geofences = {"gate": self.geofence("zone"), "reset": self.geofence("zone_reset"), "home": self.geofence("zone_home")}
+        config = {"interval": self.settings["interval"], "geofences": geofences, "thresholds": {k:self.settings[k] for k in ("min_speed","max_accuracy","max_age")}}
+        return {**config, "geofence": geofences["gate"], "config_revision": revision(config), "session": session.id, "protocol": 2, "server_time": time.time(), "privacy": "local_geofence", "test_mode": True}
+
+    def start_session(self, i):
+        self.sessions[i] = ReportSession()
+        self.reports.pop(i, None)
+        self.disconnect_timers.pop(i, None)
+        self.diagnostics.pop(i, None)
+        return self.sessions[i]
 
     def companion_report(self, p, wall, mono):
         tracker = self.hass.states.get(p.get("tracker", ""))
@@ -99,7 +127,7 @@ class Manager:
             state = self.hass.states.get(self.settings["gate_state_entity"]) if self.settings["gate_state_entity"] else None
             zones_valid = all(self.geofence(k) is not None for k in ("zone","zone_reset","zone_home")) and self.settings["zone"] != self.settings["zone_reset"]
             settings = dict(self.settings, zones_valid=zones_valid)
-            dirty = False
+            dirty = prune(self.pending, wall)
             for i, p in list(self.phones.items()):
                 if p.get("source") == "companion":
                     report = self.companion_report(p,wall,mono) if p.get("enabled") else None
@@ -108,6 +136,11 @@ class Manager:
                     else:
                         self.reports[i] = report
                 r = self.reports.get(i)
+                if p.get("source") == "app" and r:
+                    session = self.sessions.get(i)
+                    if session is None or r.get("revision") != self.mobile_config(session)["config_revision"]:
+                        self.reports.pop(i, None)
+                        r = None
                 elapsed = mono-r["at"] if r else 0
                 if r and elapsed > self.settings["max_age"]:
                     self.reports.pop(i,None)
@@ -135,6 +168,7 @@ async def async_setup(hass, config):
     hass.data.setdefault(DOMAIN, {})
     hass.http.register_view(PairView())
     hass.http.register_view(ReportView())
+    hass.http.register_view(ConfigView())
     websocket_api.async_register_command(hass, ws_manage)
     await hass.http.async_register_static_paths([StaticPathConfig("/smart_gate_panel.js", str(Path(__file__).parent / "frontend" / "panel.js"), False)])
     return True
@@ -144,7 +178,7 @@ async def async_setup_entry(hass, entry):
     await m.load()
     hass.data[DOMAIN]["manager"] = m
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-    await panel_custom.async_register_panel(hass, frontend_url_path="smart-gate", webcomponent_name="smart-gate-panel", sidebar_title="Smart Gate", sidebar_icon="mdi:gate", module_url="/smart_gate_panel.js?v=042", require_admin=True)
+    await panel_custom.async_register_panel(hass, frontend_url_path="smart-gate", webcomponent_name="smart-gate-panel", sidebar_title="Smart Gate", sidebar_icon="mdi:gate", module_url="/smart_gate_panel.js?v=043", require_admin=True)
     entry.async_on_unload(async_track_time_interval(hass, m.tick, timedelta(seconds=2)))
     return True
 
@@ -172,28 +206,65 @@ class PairView(HomeAssistantView):
     async def post(self, request):
         m = manager(request.app[KEY_HASS])
         if m is None:
-            return web.json_response({}, status=503)
+            return api_response({"error":"not_ready"}, 503)
         if not m.pair_limiter.allow(request.remote or "unknown"):
             return web.json_response({}, status=429, headers={"Retry-After": "60", "Cache-Control": "no-store"})
         try:
             data = await read_json(request)
             code = normalize_code(data.get("code"))
         except (ValueError, UnicodeError, asyncio.IncompleteReadError, TimeoutError):
-            return web.json_response({}, status=400)
+            return api_response({"error":"invalid_code"}, 400)
         async with m.lock:
-            item = consume(m.pending, code)
+            old_pending = dict(m.pending)
+            item = consume(m.pending, code, vault=m.vault)
             if not item:
-                return web.json_response({}, status=403)
+                return api_response({"error":"invalid_code"}, 403)
             i, token = secrets.token_hex(16), new_secret()
             m.phones[i] = {"name": item["name"], "enabled": True, "hash": digest(token), "source": "app", "locked": True}
             try:
                 await m.save()
             except Exception:
                 m.phones.pop(i, None)
-                m.pending[digest(code)] = item
-                raise
+                m.pending = old_pending
+                return api_response({"error":"storage_failed"}, 503)
+            session = m.start_session(i)
+            result = {"id": i, "token": token, **m.mobile_config(session)}
             m.changed()
-        return web.json_response({"id": i, "token": token, "interval": m.settings["interval"], "privacy": "local_geofence", "test_mode": True}, headers={"Cache-Control":"no-store"})
+        return api_response(result)
+
+def api_response(data, status=200):
+    return web.json_response(data, status=status, headers={"Cache-Control":"no-store"})
+
+def authenticated_phone(m, request):
+    i = request.headers.get("X-Smart-Gate-Id", "")
+    key = request.headers.get("X-Smart-Gate-Key", "")
+    if len(i) != 32 or not 1 <= len(key) <= 100:
+        return None
+    p = m.phones.get(i)
+    if p and p.get("source") == "app" and p["enabled"] and secrets.compare_digest(p["hash"], digest(key)):
+        return i
+    return None
+
+class ConfigView(HomeAssistantView):
+    url = "/api/smart_gate/config"
+    name = "api:smart_gate:config"
+    requires_auth = False
+
+    async def post(self, request):
+        m = manager(request.app[KEY_HASS])
+        if m is None:
+            return api_response({"error":"not_ready"}, 503)
+        async with m.lock:
+            i = authenticated_phone(m, request)
+            if i is None:
+                return api_response({"error":"access_denied"}, 403)
+            old = m.sessions.get(i)
+            if old and getattr(old, "started", 0) + 1 > time.monotonic():
+                return api_response({"error":"rate_limited"}, 429)
+            session = m.start_session(i)
+            session.started = time.monotonic()
+            m.changed()
+            return api_response(m.mobile_config(session))
 
 class ReportView(HomeAssistantView):
     url = "/api/smart_gate/report"
@@ -203,29 +274,49 @@ class ReportView(HomeAssistantView):
     async def post(self, request):
         m = manager(request.app[KEY_HASS])
         if m is None:
-            return web.json_response({}, status=503)
-        i, key = request.headers.get("X-Smart-Gate-Id", ""), request.headers.get("X-Smart-Gate-Key", "")
-        if len(i) != 32 or len(key) > 100:
-            return web.json_response({}, status=403)
-        p = m.phones.get(i)
-        if not p or p.get("source") != "app" or not p["enabled"] or not secrets.compare_digest(p["hash"], digest(key)):
-            return web.json_response({}, status=403)
+            return api_response({"error":"not_ready"}, 503)
+        if authenticated_phone(m, request) is None:
+            return api_response({"error":"access_denied"}, 403)
         try:
-            data = validate_report(await read_json(request))
-        except (ValueError, UnicodeError, asyncio.IncompleteReadError, TimeoutError):
-            return web.json_response({}, status=400)
-        p = m.phones.get(i)
-        if not p or p.get("source") != "app" or not p["enabled"] or not secrets.compare_digest(p["hash"], digest(key)):
-            return web.json_response({}, status=403)
-        previous = m.reports.get(i)
-        if previous and time.monotonic() - previous["at"] < 0.5:
-            return web.json_response({}, status=429)
-        m.reports[i] = {"data": data, "at": time.monotonic(), "wall": time.time()}
-        m.changed()
-        geofences = {"gate": m.geofence("zone"), "reset": m.geofence("zone_reset"), "home": m.geofence("zone_home")}
-        return web.json_response({"interval": m.settings["interval"], "geofence": geofences["gate"], "geofences": geofences, "thresholds": {k:m.settings[k] for k in ("min_speed","max_accuracy","max_age")}, "test_mode": True}, headers={"Cache-Control":"no-store"})
+            envelope = await read_json(request)
+            if set(envelope) != {"session","sequence","sent_at","config_revision","data"}:
+                raise ValueError("Nieprawidłowy format raportu v2")
+            data = validate_report(envelope["data"])
+        except (ValueError, UnicodeError, asyncio.IncompleteReadError, TimeoutError, OverflowError):
+            return api_response({"error":"invalid_report"}, 400)
+        async with m.lock:
+            i = authenticated_phone(m, request)
+            if i is None:
+                return api_response({"error":"access_denied"}, 403)
+            session = m.sessions.get(i)
+            if session is None:
+                return api_response({"error":"session_required"}, 409)
+            config = m.mobile_config(session)
+            wall, mono = time.time(), time.monotonic()
+            problem = session.check(envelope, config["config_revision"], wall, mono, m.settings["max_age"])
+            if problem:
+                return api_response({"error":problem, **(config if problem == "config_changed" else {})}, 429 if problem == "rate_limited" else 409)
+            if "gps_age_s" in data and data["gps_age_s"] is not None:
+                data["gps_age_s"] += max(0, wall-envelope["sent_at"])
+            session.accept(envelope["sequence"], mono)
+            m.reports[i] = {"data":data, "at":mono, "wall":wall, "revision":config["config_revision"]}
+            m.changed()
+            return api_response(config)
 
-@websocket_api.websocket_command({vol.Required("type"): "smart_gate/manage", vol.Required("action"): vol.In(["list","settings","pair","revoke_pair","enable","remove","add_companion","reset_lock","companion_devices"]), vol.Optional("name"): str, vol.Optional("enabled"): bool, vol.Optional("base"): str, vol.Optional("gate"): str, vol.Optional("zone"): str, vol.Optional("zone_reset"): str, vol.Optional("zone_home"): str, vol.Optional("interval"): vol.In([1,2,5]), vol.Optional("duration"): vol.In(DURATIONS), vol.Optional("gate_state_entity"): str, vol.Optional("closed_state"): str, vol.Optional("min_speed"): vol.Coerce(float), vol.Optional("max_accuracy"): vol.Coerce(float), vol.Optional("max_age"): vol.Coerce(float), vol.Optional("tracker"): str, vol.Optional("bluetooth"): str, vol.Optional("mac"): str, vol.Optional("device_id"): str})
+async def invitation_response(m, code, item):
+    payload = json.dumps({"v":1,"url":m.settings["base"],"code":code}, separators=(",", ":"))
+    def render():
+        out = io.BytesIO()
+        qrcode.make(payload, image_factory=qrcode.image.svg.SvgPathImage).save(out)
+        return base64.b64encode(out.getvalue()).decode()
+    qr = None
+    try:
+        qr = await m.hass.async_add_executor_job(render)
+    except Exception as exc:
+        _LOGGER.warning("Smart Gate: QR rendering failed (%s); manual code is available", type(exc).__name__)
+    return {"qr":qr,"code":code,"name":item["name"],"url":m.settings["base"],"invite_id":item["id"],"expires_at":item["expires"],"expires_in":max(0,item["expires"]-time.time())}
+
+@websocket_api.websocket_command({vol.Required("type"): "smart_gate/manage", vol.Required("action"): vol.In(["list","settings","pair","revoke_pair","enable","remove","add_companion","reset_lock","companion_devices","show_pair","replace_pair"]), vol.Optional("name"): str, vol.Optional("enabled"): bool, vol.Optional("base"): str, vol.Optional("gate"): str, vol.Optional("zone"): str, vol.Optional("zone_reset"): str, vol.Optional("zone_home"): str, vol.Optional("interval"): vol.In([1,2,5]), vol.Optional("duration"): vol.In(DURATIONS), vol.Optional("gate_state_entity"): str, vol.Optional("closed_state"): str, vol.Optional("min_speed"): vol.Coerce(float), vol.Optional("max_accuracy"): vol.Coerce(float), vol.Optional("max_age"): vol.Coerce(float), vol.Optional("tracker"): str, vol.Optional("bluetooth"): str, vol.Optional("mac"): str, vol.Optional("device_id"): str})
 @websocket_api.require_admin
 @websocket_api.async_response
 async def ws_manage(hass, connection, msg):
@@ -285,36 +376,37 @@ async def ws_manage(hass, connection, msg):
                 await m.save()
                 m.changed()
                 result = m.public()
-            elif action == "pair":
-                name = msg.get("name", "").strip()
-                if not 1 <= len(name) <= 80:
-                    raise ValueError("Wpisz nazwę telefonu (1–80 znaków).")
+            elif action in ("pair", "show_pair", "replace_pair"):
                 if not m.settings["base"]:
                     raise ValueError("Najpierw zapisz zewnętrzny adres HTTPS w sekcji Konfiguracja.")
                 valid_base(m.settings["base"])
-                duration = msg.get("duration", 3600)
-                code, item = issue(m.pending, name, duration)
-                payload = json.dumps({"v":1,"url":m.settings["base"],"code":code}, separators=(",", ":"))
-                def render():
-                    out = io.BytesIO()
-                    qrcode.make(payload, image_factory=qrcode.image.svg.SvgPathImage).save(out)
-                    return base64.b64encode(out.getvalue()).decode()
-                try:
-                    await m.save()
-                except Exception as exc:
-                    revoke(m.pending, item["id"])
-                    _LOGGER.error("Smart Gate: invitation storage failed (%s)", type(exc).__name__)
-                    raise ValueError("Nie udało się zapisać zaproszenia. Sprawdź logi Home Assistant.") from None
-                qr = None
-                try:
-                    qr = await hass.async_add_executor_job(render)
-                except Exception as exc:
-                    _LOGGER.warning("Smart Gate: QR rendering failed (%s); manual code is available", type(exc).__name__)
-                result = {"qr":qr, "payload":payload, "code":code, "url":m.settings["base"], "invite_id":item["id"], "expires_at":item["expires"], "expires_in":duration}
+                old_pending = dict(m.pending)
+                if action == "show_pair":
+                    code, item = reveal(m.pending, msg.get("name",""), m.vault)
+                elif action == "replace_pair":
+                    code, item = replace_code(m.pending, msg.get("name",""), m.vault)
+                else:
+                    name = msg.get("name","").strip()
+                    if not 1 <= len(name) <= 80:
+                        raise ValueError("Wpisz nazwę telefonu (1–80 znaków).")
+                    code, item = issue(m.pending, name, msg.get("duration",3600), vault=m.vault)
+                if action != "show_pair":
+                    try:
+                        await m.save()
+                    except Exception as exc:
+                        m.pending = old_pending
+                        _LOGGER.error("Smart Gate: invitation storage failed (%s)", type(exc).__name__)
+                        raise ValueError("Nie udało się zapisać zaproszenia. Sprawdź logi HA.") from None
+                result = await invitation_response(m, code, item)
             elif action == "revoke_pair":
+                old_pending = dict(m.pending)
                 if not revoke(m.pending, msg.get("name", "")):
                     raise ValueError("Kod nie istnieje lub został wykorzystany")
-                await m.save()
+                try:
+                    await m.save()
+                except Exception:
+                    m.pending = old_pending
+                    raise ValueError("Nie udało się zapisać unieważnienia. Sprawdź logi HA.") from None
                 result = m.public()
             else:
                 phone_id = msg.get("name", "")
@@ -331,6 +423,8 @@ async def ws_manage(hass, connection, msg):
                 else:
                     m.phones.pop(phone_id)
                 m.reports.pop(phone_id, None)
+                if action in ("enable","remove"):
+                    m.sessions.pop(phone_id,None)
                 m.disconnect_timers.pop(phone_id,None)
                 m.diagnostics.pop(phone_id,None)
                 await m.save()

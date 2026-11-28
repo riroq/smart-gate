@@ -1,4 +1,4 @@
-# Smart Gate 0.4.2 (symulacja)
+# Smart Gate 0.4.3 (symulacja)
 
 Integracja Home Assistant do zarządzania telefonami i przygotowania automatycznego otwierania bramy. **Nie steruje jeszcze bramą.** Nie podłączaj encji testowych do fizycznego sterowania.
 
@@ -24,9 +24,20 @@ Najpierw zapisz konfigurację z adresem HTTPS, następnie wpisz nazwę telefonu 
 
 0.4.0 dodaje czujnik stanu bramy, konfigurowalne progi GPS/prędkości, telefon HA Companion, diagnostykę oraz indywidualne, trwałe blokady ponownego otwarcia w symulacji. Nowe telefony są domyślnie zablokowane; reset poza strefą bezpieczeństwa lub po 120 s ciągłych aktualnych danych Bluetooth rozłączonego w domu. Brak fizycznego sterowania i aplikacji Android. Poprzednia automatyzacja nadal powinna działać. Źródło Companion używa atrybutu speed w m/s i connected_paired_devices; świeżość jest szacowana na podstawie last_reported HA, a nie niezależnego znacznika pomiaru GPS. Raporty testowe mogą być fałszowane przez posiadacza klucza telefonu; nie są podstawą autoryzacji fizycznego otwarcia. Przed produkcyjnym wdrożeniem potrzebne są testy HA, aplikacji Android i zabezpieczeń (m.in. świeżość, powtórzenia, limity ruchu na brzegu sieci, bezpieczny stan bramy, zgoda użytkowników). Historia stanów może być zapisywana przez Recorder.
 
-## Protokół testowy
+## Zaproszenia (0.4.3)
 
-POST /api/smart_gate/pair: JSON {"code":"..."}; zwraca id, token, interval, privacy, test_mode.
-POST /api/smart_gate/report: nagłówki X-Smart-Gate-Id, X-Smart-Gate-Key; JSON {"bluetooth_connected":true,"near_gate":false,"moving":true}. Opcjonalnie near_reset, near_home jako wartości logiczne, oraz speed_kmh, gps_accuracy (m), gps_age_s (s) jako liczby. Do symulacji wymagane są kompletne aktualne dane jakości GPS, prędkości i stref. Raporty bez tych pól są przyjmowane, ale nie otwierają symulacji. Odpowiedź zwraca również thresholds. Odpowiedź zawiera geofence (zgodność z 0.2.0) oraz geofences (gate/reset/home). Brak GPS użytkownika w raportach. TLS musi być weryfikowany. Nie loguj kluczy ani zaproszeń.
+Każdy nowy kod jest szyfrowany Fernet; indeks weryfikacyjny HMAC-SHA256. Klucz lokalny znajduje się w `.storage/smart_gate_key`, dane w `.storage/smart_gate`. Oba pliki należy zachować w kopii zapasowej. Dostęp do obu plików umożliwia odzyskanie kodów; nie udostępniaj kopii. Lista nie zawiera kodów; administrator może wyświetlić, skopiować, ukryć, wymienić lub unieważnić zaproszenie. Starych kodów z 0.4.2 nie można odzyskać — wymiana zachowuje termin ważności i unieważnia poprzedni kod. Wygasłe wpisy są usuwane przy starcie i podczas działania. Brak klucza lokalnego powoduje odwołanie zaszyfrowanych zaproszeń, ale nie usuwa telefonów.
+
+## Protokół Android v2 — testowy
+
+Wszystkie żądania przez HTTPS z weryfikacją certyfikatu; odpowiedzi z danymi nie mogą być buforowane. Nie loguj kodów, nagłówków ani tokenów. Aplikacja powinna zapisać token w Android Keystore (np. zaszyfrowane dane z kluczem Keystore), nigdy w logach.
+
+1. POST /api/smart_gate/pair z JSON {"code":"1234-5678-9012"}. Weryfikuje jednorazowy kod i zwraca id, token oraz pełną konfigurację (jak w punkcie 2).
+2. POST /api/smart_gate/config bez ciała, nagłówki X-Smart-Gate-Id i X-Smart-Gate-Key. Tworzy nową sesję, unieważnia poprzednią i zwraca protocol=2, session, server_time (Unix sekundy), config_revision, interval, geofences (gate/reset/home), thresholds, privacy, test_mode. Użyj na starcie aplikacji, po restarcie HA lub po błędzie session_required. Nie wywołuj przy każdym raporcie. Sekwencja zaczyna się od 1 dla nowej sesji.
+3. POST /api/smart_gate/report, te same nagłówki, JSON: {"session":"...","sequence":1,"sent_at":1730000000.0,"config_revision":"...","data":{"bluetooth_connected":true,"near_gate":false,"moving":true,"near_reset":true,"near_home":false,"speed_kmh":12.5,"gps_accuracy":4.2,"gps_age_s":0.8}}. sent_at to czas wysłania w sekundach Unix z uwzględnieniem różnicy zegara serwera. gps_age_s to wiek rzeczywistego pomiaru w chwili wysłania. Oblicz strefy lokalnie na podstawie aktualnej konfiguracji. Nie wysyłaj surowych współrzędnych. Przy braku GPS nie podawaj fikcyjnej dokładności/prędkości; pomiń opcjonalne liczby (bez nich nie ma symulacji). Utrzymuj najwyżej jeden raport w locie, nie kolejkuj starych pomiarów. Sukces zwraca aktualną konfigurację.
+4. 403 access_denied: zatrzymaj raporty i pokaż brak dostępu. 409 session_required: pobierz nową sesję. 409 config_changed: zastosuj zwrócone strefy i rewizję, odrzuć stary pomiar. 409 replay/stale: odrzuć raport i wyślij świeży z wyższą sekwencją. 429 rate_limited: poczekaj. 400 invalid_report: błąd formatu. 503: chwilowa niedostępność, ponów z ograniczeniem częstotliwości. Nie wysyłaj tokenów do innego hosta po przekierowaniu.
+5. Zwykły format raportu v1 nie jest już akceptowany. Dotychczasowe klucze telefonów i ważne zaproszenia pozostają obsługiwane. Companion nie korzysta z tego API.
+
+Ochrona przed powtórzeniami obejmuje sesję (zmienia się po restarcie/ponownym połączeniu), rosnącą sekwencję, czas raportu i wersję konfiguracji. Nie dowodzi prawdziwości GPS ani Bluetooth; uprawniony telefon może sfabrykować raport. Przed fizycznym sterowaniem potrzebne są decyzje dotyczące modelu zaufania i niezależne testy bezpieczeństwa, w tym limitowanie ruchu na Cloudflare, bezpieczny czujnik stanu i blokada równoczesnych impulsów. Nie używaj raportów testowych do sterowania bramą.
 
 Nie testowano jeszcze integracji na działającym HA.
