@@ -9,7 +9,7 @@ class SmartGatePanel extends HTMLElement {
   async run(fn){try{this.error.textContent='';await fn();}catch(e){this.error.textContent=e.message||String(e);}}
   async init(){this.ready=true;const r=this.shadowRoot;r.replaceChildren();
     const style=this.el('style');style.textContent=':host{display:block;color:var(--primary-text-color);background:var(--primary-background-color);height:100%;overflow:auto;font-family:inherit}main{max-width:900px;margin:auto;padding:20px}section{background:var(--card-background-color);border:1px solid var(--divider-color);border-radius:14px;padding:18px;margin:16px 0}h1{font-size:27px}h2{font-size:18px}label{display:block;margin:12px 0 4px}input,select,button{font:inherit;color:inherit;background:var(--card-background-color);border:1px solid var(--divider-color);border-radius:8px;padding:10px;box-sizing:border-box}input,select{width:100%}button{cursor:pointer;margin:6px 6px 0 0}button:hover{border-color:var(--primary-color)}.muted{color:var(--secondary-text-color)}.phone{border-top:1px solid var(--divider-color);padding:12px 0}.error{color:var(--error-color,#d33)}img{width:min(240px,100%);background:white}.notice{border-left:4px solid var(--primary-color);padding-left:12px}';r.append(style);
-    const main=this.el('main');r.append(main);main.append(this.el('h1','Smart Gate 0.4.0'),this.el('p','TRYB SYMULACJI • Smart Gate nie steruje bramą. Dane z aplikacji Smart Gate nie zawierają współrzędnych telefonu.','notice'));
+    const main=this.el('main');r.append(main);main.append(this.el('h1','Smart Gate 0.4.1'),this.el('p','TRYB SYMULACJI • Smart Gate nie steruje bramą. Dane z aplikacji Smart Gate nie zawierają współrzędnych telefonu.','notice'));
     this.error=this.el('p','','error');main.append(this.error);
     const settings=this.el('section');main.append(settings);settings.append(this.el('h2','Konfiguracja'));
     const field=(label,control)=>{settings.append(this.el('label',label),control);return control;};
@@ -33,16 +33,55 @@ class SmartGatePanel extends HTMLElement {
     this.duration=this.el('select');for(const [sec,label] of [[300,'5 minut'],[3600,'1 godzina'],[86400,'24 godziny'],[604800,'7 dni']])this.duration.add(new Option(label,String(sec)));this.duration.value='3600';pair.append(this.el('label','Ważność kodu'),this.duration);
     this.qr=this.el('div');this.pendingList=this.el('div');
     pair.append(this.button('Generuj kod parowania',async()=>{const x=await this.call('pair',{name:this.name.value,duration:Number(this.duration.value)});this.showInvitation(x);await this.refresh();}),this.qr,this.el('h2','Oczekujące zaproszenia'),this.pendingList);
-    const companion=this.el('section');main.append(companion);companion.append(this.el('h2','Dodaj telefon Home Assistant Companion'),this.el('p','Wybierz istniejące encje telefonu i MAC samochodu. Dane są używane w HA wyłącznie do symulacji.','muted'));
+    const companion=this.el('section');main.append(companion);companion.append(this.el('h2','Dodaj telefon Home Assistant Companion'),this.el('p','Wybierz telefon z integracji Mobile App. Pokażemy tylko jego lokalizatory, sensory Bluetooth i sparowane urządzenia.','muted'));
     const compField=(label,el)=>{companion.append(this.el('label',label),el);return el;};
-    this.compName=compField('Nazwa telefonu',this.el('input'));
+    this.companionDevice=compField('Telefon Companion',this.el('select'));
+    this.compName=compField('Nazwa w Smart Gate (możesz zmienić)',this.el('input'));
     this.tracker=compField('Lokalizator GPS (device_tracker)',this.el('select'));
     this.bluetooth=compField('Sensor połączenia Bluetooth',this.el('select'));
-    this.mac=compField('Adres MAC Bluetooth samochodu',this.el('input'));this.mac.placeholder='00:11:22:33:44:55';
-    companion.append(this.button('Dodaj telefon Companion',async()=>{await this.call('add_companion',{name:this.compName.value,tracker:this.tracker.value,bluetooth:this.bluetooth.value,mac:this.mac.value});this.compName.value='';await this.refresh();}));
+    this.mac=compField('Sparowane urządzenie Bluetooth (samochód)',this.el('select'));
+    this.compHint=this.el('p','','muted');companion.append(this.compHint);
+    this.companionDevice.onchange=()=>this.selectCompanion(false);
+    this.tracker.onchange=()=>this.updateCompanionButton();
+    this.bluetooth.onchange=()=>this.selectPaired('');
+    this.mac.onchange=()=>this.updateCompanionButton();
+    this.compAdd=this.button('Dodaj telefon Companion',async()=>{await this.call('add_companion',{device_id:this.companionDevice.value,name:this.compName.value,tracker:this.tracker.value,bluetooth:this.bluetooth.value,mac:this.mac.value});this.companionDevice.value='';this.selectCompanion(false);await this.refresh();});
+    companion.append(this.button('Odśwież listę telefonów i Bluetooth',()=>this.loadCompanions()),this.compAdd);
     const phones=this.el('section');main.append(phones);phones.append(this.el('h2','Zarejestrowane telefony'));this.list=this.el('div');phones.append(this.list,this.button('Odśwież',()=>this.refresh()));
-    await this.run(async()=>{const x=await this.refresh();if(!x)return;const states=this._hass.states;this.gate.add(new Option('Nie wybrano',''));for(const s of [this.gate_state_entity,this.tracker,this.bluetooth])s.add(new Option('Nie wybrano',''));for(const z of [this.zone,this.zone_reset,this.zone_home])z.add(new Option('Wybierz strefę',''));for(const k of Object.keys(states).sort()){const label=(states[k].attributes.friendly_name||k)+' — '+k;if(/^(cover|switch|button|script)\./.test(k))this.gate.add(new Option(label,k));if(k.startsWith('zone.'))for(const z of [this.zone,this.zone_reset,this.zone_home])z.add(new Option(label,k));if(/^(sensor|binary_sensor|cover|switch)\./.test(k))this.gate_state_entity.add(new Option(label,k));if(k.startsWith('device_tracker.'))this.tracker.add(new Option(label,k));if(k.startsWith('sensor.'))this.bluetooth.add(new Option(label,k));}this.base.value=x.settings.base||(location.protocol==='https:'?location.origin:'');this.gate.value=x.settings.gate;this.gate_state_entity.value=x.settings.gate_state_entity;this.closed_state.value=x.settings.closed_state;for(const k of ['min_speed','max_accuracy','max_age'])this[k].value=x.settings[k];this.zone.value=x.settings.zone;this.zone_reset.value=x.settings.zone_reset||'';this.zone_home.value=x.settings.zone_home;this.interval.value=String(x.settings.interval);});this.timer=setInterval(()=>{if(this.isConnected)this.run(()=>this.refresh());},5000);
+    await this.run(async()=>{const x=await this.refresh();if(!x)return;const states=this._hass.states;this.gate.add(new Option('Nie wybrano',''));this.gate_state_entity.add(new Option('Nie wybrano',''));for(const z of [this.zone,this.zone_reset,this.zone_home])z.add(new Option('Wybierz strefę',''));for(const k of Object.keys(states).sort()){const label=(states[k].attributes.friendly_name||k)+' — '+k;if(/^(cover|switch|button|script)\./.test(k))this.gate.add(new Option(label,k));if(k.startsWith('zone.'))for(const z of [this.zone,this.zone_reset,this.zone_home])z.add(new Option(label,k));if(/^(sensor|binary_sensor|cover|switch)\./.test(k))this.gate_state_entity.add(new Option(label,k));}this.base.value=x.settings.base||(location.protocol==='https:'?location.origin:'');this.gate.value=x.settings.gate;this.gate_state_entity.value=x.settings.gate_state_entity;this.closed_state.value=x.settings.closed_state;for(const k of ['min_speed','max_accuracy','max_age'])this[k].value=x.settings[k];this.zone.value=x.settings.zone;this.zone_reset.value=x.settings.zone_reset||'';this.zone_home.value=x.settings.zone_home;this.interval.value=String(x.settings.interval);});await this.run(()=>this.loadCompanions());this.timer=setInterval(()=>{if(this.isConnected)this.run(()=>this.refresh());},5000);
   }
+  options(select,items,placeholder,previous=''){
+    select.replaceChildren(new Option(placeholder,''));
+    for(const item of items)select.add(new Option(item.label,item.value));
+    select.value=items.some(i=>i.value===previous)?previous:'';
+    select.disabled=items.length===0;
+  }
+  async loadCompanions(){
+    const previous=this.companionDevice.value;
+    this.companionCatalog=await this.call('companion_devices');
+    this.options(this.companionDevice,this.companionCatalog.map(d=>({label:d.name,value:d.id})),'Wybierz telefon',previous);
+    this.selectCompanion(true);
+  }
+  selectCompanion(preserve){
+    const d=(this.companionCatalog||[]).find(x=>x.id===this.companionDevice.value);
+    const oldTracker=preserve?this.tracker.value:'',oldBt=preserve?this.bluetooth.value:'',oldMac=preserve?this.mac.value:'';
+    if(!preserve||!this.compName.value)this.compName.value=d?.name||'';
+    const map=x=>({label:x.name+' — '+x.id+(x.available?'':' (niedostępny)'),value:x.id});
+    this.options(this.tracker,(d?.trackers||[]).map(map),'Wybierz lokalizator',oldTracker);
+    this.options(this.bluetooth,(d?.bluetooth||[]).map(map),'Wybierz sensor Bluetooth',oldBt);
+    if(d?.trackers.length===1)this.tracker.value=d.trackers[0].id;
+    if(d?.bluetooth.length===1)this.bluetooth.value=d.bluetooth[0].id;
+    this.selectPaired(oldMac);
+  }
+  selectPaired(previous){
+    const d=(this.companionCatalog||[]).find(x=>x.id===this.companionDevice.value);
+    const bt=d?.bluetooth.find(x=>x.id===this.bluetooth.value);
+    const paired=bt?.paired||[];
+    this.options(this.mac,paired.map(x=>({label:x.name+' — '+x.mac+(x.connected?' (połączono)':''),value:x.mac})),'Wybierz samochód',previous);
+    this.compHint.textContent=!d?'Najpierw wybierz telefon Companion.':!d.trackers.length?'Brak encji lokalizacji telefonu. Włącz śledzenie lokalizacji w Companion.':!d.bluetooth.length?'Brak sensora Bluetooth Connection. Włącz go w Companion → Zarządzaj sensorami.':!bt?'Wybierz sensor Bluetooth.':!paired.length?'Brak dostępnej listy sparowanych urządzeń. Sprawdź uprawnienia Bluetooth, zaktualizuj sensory w telefonie i odśwież listę.':'Możesz wybrać także samochód, który nie jest obecnie połączony.';
+    this.updateCompanionButton();
+  }
+  updateCompanionButton(){this.compAdd.disabled=!(this.companionDevice.value&&this.tracker.value&&this.bluetooth.value&&this.mac.value);}
   async copy(value){
     if(navigator.clipboard?.writeText){try{await navigator.clipboard.writeText(value);return;}catch(e){}}
     const field=document.createElement('textarea');field.value=value;field.readOnly=true;this.qr.append(field);field.select();this.error.textContent='Schowek niedostępny. Skopiuj zaznaczony tekst ręcznie.';

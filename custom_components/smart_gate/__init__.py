@@ -24,6 +24,7 @@ from datetime import timedelta
 from .protocol import digest, new_secret, valid_base, validate_report
 from .pairing import DURATIONS, PairLimiter, issue, consume, revoke, normalize_code
 from .logic import number, in_zone, bluetooth_connected, evaluate
+from .companion import discover, validate_selection
 from datetime import datetime, timezone
 import re
 
@@ -143,7 +144,7 @@ async def async_setup_entry(hass, entry):
     await m.load()
     hass.data[DOMAIN]["manager"] = m
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-    await panel_custom.async_register_panel(hass, frontend_url_path="smart-gate", webcomponent_name="smart-gate-panel", sidebar_title="Smart Gate", sidebar_icon="mdi:gate", module_url="/smart_gate_panel.js?v=040", require_admin=True)
+    await panel_custom.async_register_panel(hass, frontend_url_path="smart-gate", webcomponent_name="smart-gate-panel", sidebar_title="Smart Gate", sidebar_icon="mdi:gate", module_url="/smart_gate_panel.js?v=041", require_admin=True)
     entry.async_on_unload(async_track_time_interval(hass, m.tick, timedelta(seconds=2)))
     return True
 
@@ -224,7 +225,7 @@ class ReportView(HomeAssistantView):
         geofences = {"gate": m.geofence("zone"), "reset": m.geofence("zone_reset"), "home": m.geofence("zone_home")}
         return web.json_response({"interval": m.settings["interval"], "geofence": geofences["gate"], "geofences": geofences, "thresholds": {k:m.settings[k] for k in ("min_speed","max_accuracy","max_age")}, "test_mode": True}, headers={"Cache-Control":"no-store"})
 
-@websocket_api.websocket_command({vol.Required("type"): "smart_gate/manage", vol.Required("action"): vol.In(["list","settings","pair","revoke_pair","enable","remove","add_companion","reset_lock"]), vol.Optional("name"): str, vol.Optional("enabled"): bool, vol.Optional("base"): str, vol.Optional("gate"): str, vol.Optional("zone"): str, vol.Optional("zone_reset"): str, vol.Optional("zone_home"): str, vol.Optional("interval"): vol.In([1,2,5]), vol.Optional("duration"): vol.In(DURATIONS), vol.Optional("gate_state_entity"): str, vol.Optional("closed_state"): str, vol.Optional("min_speed"): vol.Coerce(float), vol.Optional("max_accuracy"): vol.Coerce(float), vol.Optional("max_age"): vol.Coerce(float), vol.Optional("tracker"): str, vol.Optional("bluetooth"): str, vol.Optional("mac"): str})
+@websocket_api.websocket_command({vol.Required("type"): "smart_gate/manage", vol.Required("action"): vol.In(["list","settings","pair","revoke_pair","enable","remove","add_companion","reset_lock","companion_devices"]), vol.Optional("name"): str, vol.Optional("enabled"): bool, vol.Optional("base"): str, vol.Optional("gate"): str, vol.Optional("zone"): str, vol.Optional("zone_reset"): str, vol.Optional("zone_home"): str, vol.Optional("interval"): vol.In([1,2,5]), vol.Optional("duration"): vol.In(DURATIONS), vol.Optional("gate_state_entity"): str, vol.Optional("closed_state"): str, vol.Optional("min_speed"): vol.Coerce(float), vol.Optional("max_accuracy"): vol.Coerce(float), vol.Optional("max_age"): vol.Coerce(float), vol.Optional("tracker"): str, vol.Optional("bluetooth"): str, vol.Optional("mac"): str, vol.Optional("device_id"): str})
 @websocket_api.require_admin
 @websocket_api.async_response
 async def ws_manage(hass, connection, msg):
@@ -237,6 +238,8 @@ async def ws_manage(hass, connection, msg):
         async with m.lock:
             if action == "list":
                 result = m.public()
+            elif action == "companion_devices":
+                result = discover(hass)
             elif action == "settings":
                 base = valid_base(msg["base"])
                 gate = msg.get("gate", "")
@@ -270,14 +273,15 @@ async def ws_manage(hass, connection, msg):
                 m.changed()
                 result = m.public()
             elif action == "add_companion":
-                name = msg.get("name","").strip()
                 tracker, bluetooth, mac = msg.get("tracker",""), msg.get("bluetooth",""), msg.get("mac","").strip().upper()
-                if not 1 <= len(name) <= 80 or not tracker.startswith("device_tracker.") or hass.states.get(tracker) is None or not bluetooth.startswith("sensor.") or hass.states.get(bluetooth) is None or not re.fullmatch(r"[0-9A-F]{2}(?::[0-9A-F]{2}){5}",mac):
-                    raise ValueError("Wybierz lokalizator, sensor Bluetooth oraz poprawny adres MAC")
+                device = validate_selection(discover(hass), msg.get("device_id",""), tracker, bluetooth, mac)
+                name = (msg.get("name") or device["name"]).strip()[:80]
+                if not name:
+                    raise ValueError("Podaj nazwę telefonu")
                 if any(p.get("tracker") == tracker for p in m.phones.values()):
                     raise ValueError("Ten lokalizator został już dodany")
                 i = secrets.token_hex(16)
-                m.phones[i] = {"name":name,"enabled":True,"source":"companion","locked":True,"tracker":tracker,"bluetooth":bluetooth,"mac":mac}
+                m.phones[i] = {"name":name,"enabled":True,"source":"companion","locked":True,"tracker":tracker,"bluetooth":bluetooth,"mac":mac,"companion_device_id":device["id"]}
                 await m.save()
                 m.changed()
                 result = m.public()

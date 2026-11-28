@@ -1,4 +1,4 @@
-# Smart Gate 0.4.0 (symulacja)
+# Smart Gate 0.4.1 (symulacja)
 
 Integracja Home Assistant do zarządzania telefonami i przygotowania automatycznego otwierania bramy. **Nie steruje jeszcze bramą.** Nie podłączaj encji testowych do fizycznego sterowania.
 
@@ -11,6 +11,10 @@ Zrób kopię zapasową HA. W HACS wybierz menu ⋮ → Custom repositories, doda
 Panel administratora Smart Gate: wybierz encję bramy, strefę bramy, strefę bezpieczeństwa/resetu oraz strefę domu, zewnętrzny adres HTTPS i interwał 1/2/5 s. Istniejący wybór strefy z 0.2.0 zostaje zachowany. Strefy bezpieczeństwa i domu wymagają potwierdzenia. Nie zmieniaj dotychczasowej automatyzacji.
 
 Parowanie przez jednorazowy 12-cyfrowy kod lub QR (5 min/1 h/24 h/7 dni). Możesz blokować i usuwać telefony oraz unieważniać zaproszenia. Telefon nie otrzymuje konta HA. Serwer nie przyjmuje surowych współrzędnych telefonu.
+
+## Dodawanie Companion (0.4.1)
+
+Wybierz telefon z rejestru urządzeń Mobile App. Formularz ogranicza lokalizatory i sensory Bluetooth do tego telefonu i automatycznie wybiera encję, jeśli jest tylko jedna. Wybierz samochód z atrybutu `paired_devices` sensora Bluetooth Connection (nie musi być aktualnie połączony). Jeśli lista jest pusta, włącz sensor i uprawnienia Bluetooth w Companion, zaktualizuj sensory i odśwież listę. Backend weryfikuje przynależność encji oraz MAC. Istniejące wpisy telefonów pozostają bez zmian. Funkcjonalność nadal w trybie symulacji.
 
 ## Zakres i ograniczenia
 
