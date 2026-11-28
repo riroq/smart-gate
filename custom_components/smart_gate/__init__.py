@@ -144,7 +144,7 @@ async def async_setup_entry(hass, entry):
     await m.load()
     hass.data[DOMAIN]["manager"] = m
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-    await panel_custom.async_register_panel(hass, frontend_url_path="smart-gate", webcomponent_name="smart-gate-panel", sidebar_title="Smart Gate", sidebar_icon="mdi:gate", module_url="/smart_gate_panel.js?v=041", require_admin=True)
+    await panel_custom.async_register_panel(hass, frontend_url_path="smart-gate", webcomponent_name="smart-gate-panel", sidebar_title="Smart Gate", sidebar_icon="mdi:gate", module_url="/smart_gate_panel.js?v=042", require_admin=True)
     entry.async_on_unload(async_track_time_interval(hass, m.tick, timedelta(seconds=2)))
     return True
 
@@ -287,8 +287,11 @@ async def ws_manage(hass, connection, msg):
                 result = m.public()
             elif action == "pair":
                 name = msg.get("name", "").strip()
-                if not 1 <= len(name) <= 80 or not m.settings["base"]:
-                    raise ValueError("Ustaw adres HTTPS i nazwę telefonu")
+                if not 1 <= len(name) <= 80:
+                    raise ValueError("Wpisz nazwę telefonu (1–80 znaków).")
+                if not m.settings["base"]:
+                    raise ValueError("Najpierw zapisz zewnętrzny adres HTTPS w sekcji Konfiguracja.")
+                valid_base(m.settings["base"])
                 duration = msg.get("duration", 3600)
                 code, item = issue(m.pending, name, duration)
                 payload = json.dumps({"v":1,"url":m.settings["base"],"code":code}, separators=(",", ":"))
@@ -297,11 +300,16 @@ async def ws_manage(hass, connection, msg):
                     qrcode.make(payload, image_factory=qrcode.image.svg.SvgPathImage).save(out)
                     return base64.b64encode(out.getvalue()).decode()
                 try:
-                    qr = await hass.async_add_executor_job(render)
                     await m.save()
-                except Exception:
+                except Exception as exc:
                     revoke(m.pending, item["id"])
-                    raise
+                    _LOGGER.error("Smart Gate: invitation storage failed (%s)", type(exc).__name__)
+                    raise ValueError("Nie udało się zapisać zaproszenia. Sprawdź logi Home Assistant.") from None
+                qr = None
+                try:
+                    qr = await hass.async_add_executor_job(render)
+                except Exception as exc:
+                    _LOGGER.warning("Smart Gate: QR rendering failed (%s); manual code is available", type(exc).__name__)
                 result = {"qr":qr, "payload":payload, "code":code, "url":m.settings["base"], "invite_id":item["id"], "expires_at":item["expires"], "expires_in":duration}
             elif action == "revoke_pair":
                 if not revoke(m.pending, msg.get("name", "")):

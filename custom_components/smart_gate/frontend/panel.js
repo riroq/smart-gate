@@ -6,10 +6,11 @@ class SmartGatePanel extends HTMLElement {
   call(action,extra={}){return this._hass.callWS({type:'smart_gate/manage',action,...extra});}
   el(tag,txt,cls){const n=document.createElement(tag);if(txt!==undefined)n.textContent=txt;if(cls)n.className=cls;return n;}
   button(text,fn){const b=this.el('button',text);b.onclick=()=>this.run(fn);return b;}
-  async run(fn){try{this.error.textContent='';await fn();}catch(e){this.error.textContent=e.message||String(e);}}
+  async run(fn){try{this.error.textContent='';await fn();}catch(e){this.error.textContent=e?.message||String(e);}}
+  setStatus(node,message,error=false){node.textContent=message;node.className=error?'error':'success';node.setAttribute('role',error?'alert':'status');}
   async init(){this.ready=true;const r=this.shadowRoot;r.replaceChildren();
-    const style=this.el('style');style.textContent=':host{display:block;color:var(--primary-text-color);background:var(--primary-background-color);height:100%;overflow:auto;font-family:inherit}main{max-width:900px;margin:auto;padding:20px}section{background:var(--card-background-color);border:1px solid var(--divider-color);border-radius:14px;padding:18px;margin:16px 0}h1{font-size:27px}h2{font-size:18px}label{display:block;margin:12px 0 4px}input,select,button{font:inherit;color:inherit;background:var(--card-background-color);border:1px solid var(--divider-color);border-radius:8px;padding:10px;box-sizing:border-box}input,select{width:100%}button{cursor:pointer;margin:6px 6px 0 0}button:hover{border-color:var(--primary-color)}.muted{color:var(--secondary-text-color)}.phone{border-top:1px solid var(--divider-color);padding:12px 0}.error{color:var(--error-color,#d33)}img{width:min(240px,100%);background:white}.notice{border-left:4px solid var(--primary-color);padding-left:12px}';r.append(style);
-    const main=this.el('main');r.append(main);main.append(this.el('h1','Smart Gate 0.4.1'),this.el('p','TRYB SYMULACJI • Smart Gate nie steruje bramą. Dane z aplikacji Smart Gate nie zawierają współrzędnych telefonu.','notice'));
+    const style=this.el('style');style.textContent=':host{display:block;color:var(--primary-text-color);background:var(--primary-background-color);height:100%;overflow:auto;font-family:inherit}main{max-width:900px;margin:auto;padding:20px}section{background:var(--card-background-color);border:1px solid var(--divider-color);border-radius:14px;padding:18px;margin:16px 0}h1{font-size:27px}h2{font-size:18px}label{display:block;margin:12px 0 4px}input,select,button{font:inherit;color:inherit;background:var(--card-background-color);border:1px solid var(--divider-color);border-radius:8px;padding:10px;box-sizing:border-box}input,select{width:100%}button{cursor:pointer;margin:6px 6px 0 0}button:hover{border-color:var(--primary-color)}button:disabled{opacity:.55;cursor:default}.success{color:var(--success-color,#2e9b55)}.muted{color:var(--secondary-text-color)}.phone{border-top:1px solid var(--divider-color);padding:12px 0}.error{color:var(--error-color,#d33)}img{width:min(240px,100%);background:white}.notice{border-left:4px solid var(--primary-color);padding-left:12px}';r.append(style);
+    const main=this.el('main');r.append(main);main.append(this.el('h1','Smart Gate 0.4.2'),this.el('p','TRYB SYMULACJI • Smart Gate nie steruje bramą. Dane z aplikacji Smart Gate nie zawierają współrzędnych telefonu.','notice'));
     this.error=this.el('p','','error');main.append(this.error);
     const settings=this.el('section');main.append(settings);settings.append(this.el('h2','Konfiguracja'));
     const field=(label,control)=>{settings.append(this.el('label',label),control);return control;};
@@ -27,12 +28,27 @@ class SmartGatePanel extends HTMLElement {
     this.max_age=threshold('Maks. wiek danych GPS (s)',1,60);
     this.interval=field('Interwał aktualizacji GPS aplikacji',this.el('select'));
     for(const i of [1,2,5])this.interval.add(new Option(i+' s',String(i)));
-    settings.append(this.button('Zapisz ustawienia',async()=>{await this.call('settings',{base:this.base.value.trim(),gate:this.gate.value,zone:this.zone.value,zone_reset:this.zone_reset.value,zone_home:this.zone_home.value,interval:Number(this.interval.value),gate_state_entity:this.gate_state_entity.value,closed_state:this.closed_state.value,min_speed:Number(this.min_speed.value),max_accuracy:Number(this.max_accuracy.value),max_age:Number(this.max_age.value)});await this.refresh();}));
+    this.settingsStatus=this.el('p');this.settingsStatus.setAttribute('aria-live','polite');
+    this.saveButton=this.button('Zapisz ustawienia',async()=>{
+      this.saveButton.disabled=true;this.setStatus(this.settingsStatus,'Zapisywanie…');
+      try{
+        const result=await this.call('settings',{base:this.base.value.trim(),gate:this.gate.value,zone:this.zone.value,zone_reset:this.zone_reset.value,zone_home:this.zone_home.value,interval:Number(this.interval.value),gate_state_entity:this.gate_state_entity.value,closed_state:this.closed_state.value,min_speed:Number(this.min_speed.value),max_accuracy:Number(this.max_accuracy.value),max_age:Number(this.max_age.value)});
+        this.savedBase=result.settings.base;
+        this.setStatus(this.settingsStatus,'Ustawienia zapisane na serwerze Home Assistant.');
+        if(!this.activeInvite)this.updatePairHint();
+        await this.refresh();
+      }catch(e){this.setStatus(this.settingsStatus,e?.message||String(e),true);}
+      finally{this.saveButton.disabled=false;}
+    });
+    settings.append(this.saveButton,this.settingsStatus);
     const pair=this.el('section');main.append(pair);pair.append(this.el('h2','Dodaj telefon'),this.el('p','Wyślij kod i adres serwera lub pokaż kod QR. Obie metody korzystają z tego samego jednorazowego zaproszenia.','muted'));
     this.name=this.el('input');this.name.placeholder='Nazwa telefonu';pair.append(this.el('label','Nazwa użytkownika / telefonu'),this.name);
     this.duration=this.el('select');for(const [sec,label] of [[300,'5 minut'],[3600,'1 godzina'],[86400,'24 godziny'],[604800,'7 dni']])this.duration.add(new Option(label,String(sec)));this.duration.value='3600';pair.append(this.el('label','Ważność kodu'),this.duration);
     this.qr=this.el('div');this.pendingList=this.el('div');
-    pair.append(this.button('Generuj kod parowania',async()=>{const x=await this.call('pair',{name:this.name.value,duration:Number(this.duration.value)});this.showInvitation(x);await this.refresh();}),this.qr,this.el('h2','Oczekujące zaproszenia'),this.pendingList);
+    this.pairStatus=this.el('p');this.pairStatus.setAttribute('aria-live','polite');
+    this.pairButton=this.button('Generuj kod parowania',()=>this.generateInvitation());
+    pair.append(this.pairButton,this.pairStatus,this.qr,this.el('h2','Oczekujące zaproszenia'),this.pendingList);
+    this.base.addEventListener('input',()=>{if(!this.activeInvite)this.updatePairHint();});
     const companion=this.el('section');main.append(companion);companion.append(this.el('h2','Dodaj telefon Home Assistant Companion'),this.el('p','Wybierz telefon z integracji Mobile App. Pokażemy tylko jego lokalizatory, sensory Bluetooth i sparowane urządzenia.','muted'));
     const compField=(label,el)=>{companion.append(this.el('label',label),el);return el;};
     this.companionDevice=compField('Telefon Companion',this.el('select'));
@@ -48,7 +64,25 @@ class SmartGatePanel extends HTMLElement {
     this.compAdd=this.button('Dodaj telefon Companion',async()=>{await this.call('add_companion',{device_id:this.companionDevice.value,name:this.compName.value,tracker:this.tracker.value,bluetooth:this.bluetooth.value,mac:this.mac.value});this.companionDevice.value='';this.selectCompanion(false);await this.refresh();});
     companion.append(this.button('Odśwież listę telefonów i Bluetooth',()=>this.loadCompanions()),this.compAdd);
     const phones=this.el('section');main.append(phones);phones.append(this.el('h2','Zarejestrowane telefony'));this.list=this.el('div');phones.append(this.list,this.button('Odśwież',()=>this.refresh()));
-    await this.run(async()=>{const x=await this.refresh();if(!x)return;const states=this._hass.states;this.gate.add(new Option('Nie wybrano',''));this.gate_state_entity.add(new Option('Nie wybrano',''));for(const z of [this.zone,this.zone_reset,this.zone_home])z.add(new Option('Wybierz strefę',''));for(const k of Object.keys(states).sort()){const label=(states[k].attributes.friendly_name||k)+' — '+k;if(/^(cover|switch|button|script)\./.test(k))this.gate.add(new Option(label,k));if(k.startsWith('zone.'))for(const z of [this.zone,this.zone_reset,this.zone_home])z.add(new Option(label,k));if(/^(sensor|binary_sensor|cover|switch)\./.test(k))this.gate_state_entity.add(new Option(label,k));}this.base.value=x.settings.base||(location.protocol==='https:'?location.origin:'');this.gate.value=x.settings.gate;this.gate_state_entity.value=x.settings.gate_state_entity;this.closed_state.value=x.settings.closed_state;for(const k of ['min_speed','max_accuracy','max_age'])this[k].value=x.settings[k];this.zone.value=x.settings.zone;this.zone_reset.value=x.settings.zone_reset||'';this.zone_home.value=x.settings.zone_home;this.interval.value=String(x.settings.interval);});await this.run(()=>this.loadCompanions());this.timer=setInterval(()=>{if(this.isConnected)this.run(()=>this.refresh());},5000);
+    await this.run(async()=>{const x=await this.refresh();if(!x)return;const states=this._hass.states;this.gate.add(new Option('Nie wybrano',''));this.gate_state_entity.add(new Option('Nie wybrano',''));for(const z of [this.zone,this.zone_reset,this.zone_home])z.add(new Option('Wybierz strefę',''));for(const k of Object.keys(states).sort()){const label=(states[k].attributes.friendly_name||k)+' — '+k;if(/^(cover|switch|button|script)\./.test(k))this.gate.add(new Option(label,k));if(k.startsWith('zone.'))for(const z of [this.zone,this.zone_reset,this.zone_home])z.add(new Option(label,k));if(/^(sensor|binary_sensor|cover|switch)\./.test(k))this.gate_state_entity.add(new Option(label,k));}this.savedBase=x.settings.base;this.base.value=x.settings.base||(location.protocol==='https:'?location.origin:'');this.updatePairHint();this.gate.value=x.settings.gate;this.gate_state_entity.value=x.settings.gate_state_entity;this.closed_state.value=x.settings.closed_state;for(const k of ['min_speed','max_accuracy','max_age'])this[k].value=x.settings[k];this.zone.value=x.settings.zone;this.zone_reset.value=x.settings.zone_reset||'';this.zone_home.value=x.settings.zone_home;this.interval.value=String(x.settings.interval);});await this.run(()=>this.loadCompanions());this.timer=setInterval(()=>{if(this.isConnected)this.refresh().catch(e=>{this.error.textContent='Nie udało się odświeżyć listy: '+(e?.message||String(e));});},5000);
+  }
+  updatePairHint(){
+    if(!this.savedBase)this.setStatus(this.pairStatus,'Najpierw zapisz zewnętrzny adres HTTPS w sekcji Konfiguracja.',true);
+    else if(this.base.value.trim().replace(/\/$/,'')!==this.savedBase)this.setStatus(this.pairStatus,'Adres został zmieniony. Zapisz ustawienia przed generowaniem kodu.',true);
+    else this.setStatus(this.pairStatus,'Adres serwera zapisany. Wpisz nazwę telefonu i wygeneruj kod.');
+  }
+  async generateInvitation(){
+    const name=this.name.value.trim();
+    if(!name||name.length>80){this.setStatus(this.pairStatus,'Wpisz nazwę telefonu (1–80 znaków).',true);this.name.focus();return;}
+    if(!this.savedBase||this.base.value.trim().replace(/\/$/,'')!==this.savedBase){this.updatePairHint();return;}
+    this.pairButton.disabled=true;this.setStatus(this.pairStatus,'Generowanie kodu…');
+    try{
+      const x=await this.call('pair',{name,duration:Number(this.duration.value)});
+      this.showInvitation(x);
+      this.setStatus(this.pairStatus,x.qr?'Kod parowania wygenerowany.':'Kod ręczny wygenerowany. QR niedostępny — możesz użyć kodu liczbowego.');
+    }catch(e){this.setStatus(this.pairStatus,'Nie udało się wygenerować kodu: '+(e?.message||String(e)),true);}
+    finally{this.pairButton.disabled=false;}
+    try{await this.refresh();}catch(e){this.error.textContent='Nie udało się odświeżyć listy: '+(e?.message||String(e));}
   }
   options(select,items,placeholder,previous=''){
     select.replaceChildren(new Option(placeholder,''));
@@ -84,7 +118,7 @@ class SmartGatePanel extends HTMLElement {
   updateCompanionButton(){this.compAdd.disabled=!(this.companionDevice.value&&this.tracker.value&&this.bluetooth.value&&this.mac.value);}
   async copy(value){
     if(navigator.clipboard?.writeText){try{await navigator.clipboard.writeText(value);return;}catch(e){}}
-    const field=document.createElement('textarea');field.value=value;field.readOnly=true;this.qr.append(field);field.select();this.error.textContent='Schowek niedostępny. Skopiuj zaznaczony tekst ręcznie.';
+    const field=document.createElement('textarea');field.value=value;field.readOnly=true;this.qr.append(field);field.select();this.setStatus(this.pairStatus,'Schowek niedostępny. Skopiuj zaznaczony tekst ręcznie.',true);
   }
   clearInvitation(){clearTimeout(this.qrTimer);this.activeInvite=null;this.qr.replaceChildren();}
   showInvitation(x){
@@ -93,8 +127,9 @@ class SmartGatePanel extends HTMLElement {
     const url=this.el('p',x.url);url.style.overflowWrap='anywhere';url.style.userSelect='all';
     const expires=new Date(x.expires_at*1000).toLocaleString('pl-PL');
     const invitation='Smart Gate — zaproszenie do aplikacji\nAdres serwera: '+x.url+'\nKod parowania: '+x.code+'\nWażny do: '+expires;
-    const im=this.el('img');im.src='data:image/svg+xml;base64,'+x.qr;im.alt='Kod QR parowania';
-    this.qr.append(this.el('h2','Kod parowania'),code,this.el('label','Adres serwera'),url,this.el('p','Ważny do: '+expires,'muted'),this.button('Kopiuj kod',()=>this.copy(x.code)),this.button('Kopiuj adres i kod',()=>this.copy(invitation)),this.el('p','Możesz też zeskanować kod QR w aplikacji:'),im,this.el('p','Nie udostępniaj zaproszenia osobom postronnym. Kod znika po opuszczeniu panelu; możesz wtedy wygenerować nowy i unieważnić poprzedni.','muted'));
+    this.qr.append(this.el('h2','Kod parowania'),code,this.el('label','Adres serwera'),url,this.el('p','Ważny do: '+expires,'muted'),this.button('Kopiuj kod',()=>this.copy(x.code)),this.button('Kopiuj adres i kod',()=>this.copy(invitation)));
+    if(x.qr){const im=this.el('img');im.src='data:image/svg+xml;base64,'+x.qr;im.alt='Kod QR parowania';im.onerror=()=>{im.remove();this.setStatus(this.pairStatus,'Obraz QR nie został wyświetlony. Kod ręczny pozostaje ważny.');};this.qr.append(this.el('p','Możesz też zeskanować kod QR w aplikacji:'),im);}
+    this.qr.append(this.el('p','Nie udostępniaj zaproszenia osobom postronnym. Kod znika po opuszczeniu panelu; możesz wtedy wygenerować nowy i unieważnić poprzedni.','muted'));
     this.qrTimer=setTimeout(()=>this.clearInvitation(),Math.max(0,x.expires_at*1000-Date.now()));
   }
   renderPending(items,activeAtStart){

@@ -1,4 +1,4 @@
-# Smart Gate 0.4.1 (symulacja)
+# Smart Gate 0.4.2 (symulacja)
 
 Integracja Home Assistant do zarządzania telefonami i przygotowania automatycznego otwierania bramy. **Nie steruje jeszcze bramą.** Nie podłączaj encji testowych do fizycznego sterowania.
 
@@ -15,6 +15,10 @@ Parowanie przez jednorazowy 12-cyfrowy kod lub QR (5 min/1 h/24 h/7 dni). Możes
 ## Dodawanie Companion (0.4.1)
 
 Wybierz telefon z rejestru urządzeń Mobile App. Formularz ogranicza lokalizatory i sensory Bluetooth do tego telefonu i automatycznie wybiera encję, jeśli jest tylko jedna. Wybierz samochód z atrybutu `paired_devices` sensora Bluetooth Connection (nie musi być aktualnie połączony). Jeśli lista jest pusta, włącz sensor i uprawnienia Bluetooth w Companion, zaktualizuj sensory i odśwież listę. Backend weryfikuje przynależność encji oraz MAC. Istniejące wpisy telefonów pozostają bez zmian. Funkcjonalność nadal w trybie symulacji.
+
+## Parowanie (0.4.2)
+
+Najpierw zapisz konfigurację z adresem HTTPS, następnie wpisz nazwę telefonu i wygeneruj kod. Panel wyświetla potwierdzenie zapisu i trwały komunikat o powodzeniu lub błędzie obok przycisku. Kod ręczny jest zapisywany przed próbą renderowania QR i pozostaje dostępny, jeśli renderowanie QR się nie powiedzie. Nie zmienia to protokołu ani dotychczasowych ustawień.
 
 ## Zakres i ograniczenia
 
