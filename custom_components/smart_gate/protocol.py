@@ -1,5 +1,6 @@
 """Pure protocol helpers; never accept raw location or remote gate commands."""
 import hashlib
+import math
 import secrets
 from urllib.parse import urlsplit
 
@@ -17,9 +18,15 @@ def valid_base(value):
 
 def validate_report(data):
     required = {"bluetooth_connected", "near_gate", "moving"}
-    allowed = required | {"near_reset", "near_home"}
+    booleans = required | {"near_reset", "near_home"}
+    numbers = {"speed_kmh": 500, "gps_accuracy": 100000, "gps_age_s": 86400}
+    allowed = booleans | set(numbers)
     if not isinstance(data, dict) or set(data) - allowed or not required.issubset(data):
         raise ValueError("Nieobsługiwane pola lub brak wymaganych danych")
-    if any(type(v) is not bool for v in data.values()):
-        raise ValueError("Wymagane wartości logiczne")
+    for k, v in data.items():
+        if k in booleans:
+            if type(v) is not bool:
+                raise ValueError("Wymagane wartości logiczne")
+        elif type(v) not in (int, float) or not 0 <= v <= numbers[k] or not math.isfinite(v):
+            raise ValueError("Nieprawidłowa wartość GPS/prędkości")
     return dict(data)

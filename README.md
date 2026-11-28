@@ -1,4 +1,4 @@
-# Smart Gate 0.3.0 (wersja testowa)
+# Smart Gate 0.4.0 (symulacja)
 
 Integracja Home Assistant do zarządzania telefonami i przygotowania automatycznego otwierania bramy. **Nie steruje jeszcze bramą.** Nie podłączaj encji testowych do fizycznego sterowania.
 
@@ -14,11 +14,11 @@ Parowanie przez jednorazowy 12-cyfrowy kod lub QR (5 min/1 h/24 h/7 dni). Możes
 
 ## Zakres i ograniczenia
 
-0.3.0 dodaje trzy konfigurowalne strefy i metadane HACS. Zachowuje format magazynu i identyfikatory encji 0.2.0. Nie implementuje jeszcze logiki blokady ponownego otwarcia, obsługi Companion ani aplikacji Android. Raporty testowe mogą być fałszowane przez posiadacza klucza telefonu; nie są podstawą autoryzacji fizycznego otwarcia. Przed produkcyjnym wdrożeniem potrzebne są testy HA, aplikacji Android i zabezpieczeń (m.in. świeżość, powtórzenia, limity ruchu na brzegu sieci, bezpieczny stan bramy, zgoda użytkowników). Historia stanów może być zapisywana przez Recorder.
+0.4.0 dodaje czujnik stanu bramy, konfigurowalne progi GPS/prędkości, telefon HA Companion, diagnostykę oraz indywidualne, trwałe blokady ponownego otwarcia w symulacji. Nowe telefony są domyślnie zablokowane; reset poza strefą bezpieczeństwa lub po 120 s ciągłych aktualnych danych Bluetooth rozłączonego w domu. Brak fizycznego sterowania i aplikacji Android. Poprzednia automatyzacja nadal powinna działać. Źródło Companion używa atrybutu speed w m/s i connected_paired_devices; świeżość jest szacowana na podstawie last_reported HA, a nie niezależnego znacznika pomiaru GPS. Raporty testowe mogą być fałszowane przez posiadacza klucza telefonu; nie są podstawą autoryzacji fizycznego otwarcia. Przed produkcyjnym wdrożeniem potrzebne są testy HA, aplikacji Android i zabezpieczeń (m.in. świeżość, powtórzenia, limity ruchu na brzegu sieci, bezpieczny stan bramy, zgoda użytkowników). Historia stanów może być zapisywana przez Recorder.
 
 ## Protokół testowy
 
 POST /api/smart_gate/pair: JSON {"code":"..."}; zwraca id, token, interval, privacy, test_mode.
-POST /api/smart_gate/report: nagłówki X-Smart-Gate-Id, X-Smart-Gate-Key; JSON {"bluetooth_connected":true,"near_gate":false,"moving":true}. Opcjonalnie near_reset, near_home jako wartości logiczne. Odpowiedź zawiera geofence (zgodność z 0.2.0) oraz geofences (gate/reset/home). Brak GPS użytkownika w raportach. TLS musi być weryfikowany. Nie loguj kluczy ani zaproszeń.
+POST /api/smart_gate/report: nagłówki X-Smart-Gate-Id, X-Smart-Gate-Key; JSON {"bluetooth_connected":true,"near_gate":false,"moving":true}. Opcjonalnie near_reset, near_home jako wartości logiczne, oraz speed_kmh, gps_accuracy (m), gps_age_s (s) jako liczby. Do symulacji wymagane są kompletne aktualne dane jakości GPS, prędkości i stref. Raporty bez tych pól są przyjmowane, ale nie otwierają symulacji. Odpowiedź zwraca również thresholds. Odpowiedź zawiera geofence (zgodność z 0.2.0) oraz geofences (gate/reset/home). Brak GPS użytkownika w raportach. TLS musi być weryfikowany. Nie loguj kluczy ani zaproszeń.
 
 Nie testowano jeszcze integracji na działającym HA.

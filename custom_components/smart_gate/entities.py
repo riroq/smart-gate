@@ -16,7 +16,7 @@ class PhoneEntity(Entity):
 
     @property
     def available(self):
-        return self.phone_id in self.m.phones and (self.key in ("online", "enabled") or self.m.fresh(self.phone_id))
+        return self.phone_id in self.m.phones and (self.key in ("online", "enabled", "locked") or self.m.fresh(self.phone_id))
 
     @property
     def report(self):
