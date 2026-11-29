@@ -1,4 +1,4 @@
-# Smart Gate 0.5.6 — wersja do testów
+# Smart Gate 0.5.7 — wersja do testów
 
 Integracja Home Assistant do automatycznego otwierania bramy. Domyślnie automatyka jest wyłączona, a tryb testowy nie wysyła impulsów. Nie uruchamiaj trybu rzeczywistego bez sprawdzenia czujników, napędu i wyłączenia starej automatyzacji.
 
@@ -67,3 +67,7 @@ POST /api/smart_gate/status z tymi samymi nagłówkami ID i Key, bez ciała. Zwr
 ## 0.5.6 — Android 0.2.0
 
 Status aktywnego telefonu zawiera stan bramy, własną nazwę, blokady, świeżość raportu, diagnostykę oraz ostatnią symulację. Nie ujawnia innych telefonów ani współrzędnych. POST /api/smart_gate/unpair unieważnia wyłącznie własny poprawny klucz (również zablokowany). Raporty v2 i algorytm sterowania nie zmieniają się; aplikacja nadal nie może otwierać fizycznej bramy. Przy utracie komunikacji nie należy traktować ostatniego stanu jako bieżącego.
+
+### 0.5.7
+
+Status telefonu zwraca informację o poprawności stref oraz przy aktywnej blokadzie i trwającym resecie w domu szacowany czas pozostały do zwolnienia blokady. Bez zmian w decyzjach o otwarciu, protokole raportowania ani danych parowania. Aktualizacja Android 0.2.2 działa także z 0.5.6, lecz bez tych dodatkowych informacji.

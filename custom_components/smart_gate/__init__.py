@@ -391,9 +391,16 @@ class StatusView(HomeAssistantView):
                 return api_response({"error": "pairing_invalid"}, 403)
             if state == "blocked":
                 return api_response({"pairing": state})
-            return api_response(mobile_status_payload(
+            payload = mobile_status_payload(
                 m.phones[i], m.settings, m.gate_state.state, bool(m.guard),
-                m.diagnostics.get(i), m.fresh(i), time.time()))
+                m.diagnostics.get(i), m.fresh(i), time.time())
+            payload["zones_configured"] = all(m.geofence(k) is not None for k in ("zone", "zone_reset", "zone_home")) and m.settings["zone"] != m.settings["zone_reset"]
+            timer = m.disconnect_timers.get(i)
+            mono = time.monotonic()
+            if payload["locked"] and payload["report_fresh"] and payload["zones_configured"] and timer and 0 <= mono - timer[1] <= 5:
+                import math
+                payload["lock_reset_remaining_s"] = max(0, math.ceil(m.settings["bt_reset_seconds"] - (mono - timer[0])))
+            return api_response(payload)
 
 
 class UnpairView(HomeAssistantView):

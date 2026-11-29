@@ -46,3 +46,7 @@ Istniejące banery Smart Gate z integracji HA w nagłówku, wersja odczytywana z
 ### Automatyczna publikacja
 
 Zmiana android/app/build.gradle na main (lub zmiana workflow publikacji) uruchamia automatyczny proces podpisywania. Preflight sprawdza, czy wydanie android-vX.Y.Z już istnieje; jeśli tak, pomija budowanie i nie nadpisuje pliku. Nowe wydanie jest publikowane dopiero po przejściu testów Androida i weryfikacji podpisu. Publikacja pozostaje prerelease i nie zmienia wersji HACS. Ręczne uruchomienie workflow nadal możliwe. Nie publikujemy podpisanych APK z pull requestów. Przy kolejnej aktualizacji zwiększ versionCode i versionName. Pierwsze przejście z APK debug wymaga odinstalowania starej aplikacji i ponownego parowania; późniejsze wydania zachowują dane przy tym samym podpisie.
+
+### Android 0.2.2
+
+Lista wymaganych ustawień na ekranie głównym, komunikaty i skróty do konfiguracji, niezależne blokady, aktualizacja na ekranie głównym, zmiana samochodów bez ręcznego restartu, ostrzeżenia o zatrzymaniu i brakujących uprawnieniach. Kontrola działania jest okresowa i zależy od Androida; wymuszone zatrzymanie aplikacji lub brak powiadomień może uniemożliwić ostrzeżenie. Integracja 0.5.7 dodaje walidację stref i odliczanie z HA. Aplikacja nadal wyłącznie testowa, bez trwałej lokalnej historii.

@@ -18,6 +18,8 @@ public final class TrackingService extends Service implements LocationListener {
     private volatile boolean active;
     private LocationManager locations;
     private CarBluetooth bluetooth;
+    private String selectedMacs="";private static volatile boolean refreshRequested;
+    static void requestRefresh(){refreshRequested=true;}
     private ScheduledExecutorService executor;
     private Vault.Credentials credentials;
     private Api.Config config;
@@ -35,7 +37,7 @@ public final class TrackingService extends Service implements LocationListener {
         if(intent!=null&&STOP.equals(intent.getAction())){options.disable();finish("Udostępnianie zatrzymane przez użytkownika");return START_NOT_STICKY;}
         if(active)return START_STICKY;
         if(!options.wanted()){stopSelf();return START_NOT_STICKY;}
-        if(!Permissions.ready(this)){finish("Brak wymaganych uprawnień");return START_NOT_STICKY;}
+        if(!Permissions.ready(this)||!Permissions.background(this)){finish("Brak wymaganych uprawnień");return START_NOT_STICKY;}
         try{
             NotificationManager nm=getSystemService(NotificationManager.class);
             nm.createNotificationChannel(new NotificationChannel(CHANNEL,"Smart Gate — udostępnianie",NotificationManager.IMPORTANCE_LOW));
@@ -47,7 +49,7 @@ public final class TrackingService extends Service implements LocationListener {
             active=true;running=true;terminal=false;nextPairCheck=0;status="Oczekiwanie na GPS i Bluetooth";
             locations=getSystemService(LocationManager.class);
             if(locations==null)throw new IllegalStateException("No location manager");
-            bluetooth=new CarBluetooth(this,mac);
+            bluetooth=new CarBluetooth(this,mac);selectedMacs=mac;ServiceHealth.clear(this);
             executor=Executors.newSingleThreadScheduledExecutor();schedule(0);
         }catch(Exception e){finish("Nie można uruchomić usługi. Sprawdź lokalizację i uprawnienia.");return START_NOT_STICKY;}
         return START_STICKY;
@@ -66,7 +68,7 @@ public final class TrackingService extends Service implements LocationListener {
         status=message;Diagnostics.add(message.startsWith("Raport OK")?"Raport potwierdzony":message);main.post(()->{if(active)try{getSystemService(NotificationManager.class).notify(NOTIFICATION,notification(message));}catch(Exception ignored){}});
     }
     private void finish(String message){
-        terminal=true;active=false;status=message;stopSelf();
+        terminal=true;active=false;status=message;if(options!=null&&options.wanted())ServiceHealth.alert(this,message);stopSelf();
     }
     private void schedule(long seconds){
         if(active&&executor!=null&&!executor.isShutdown())try{executor.schedule(this::cycle,seconds,TimeUnit.SECONDS);}catch(RejectedExecutionException ignored){}
@@ -105,9 +107,10 @@ public final class TrackingService extends Service implements LocationListener {
         try{
             if(!active)return;
             if(!options.wanted()){finish("Udostępnianie wyłączone");return;}
-            if(!Permissions.ready(this)){finish("Cofnięto uprawnienia. Udostępnianie zatrzymane.");return;}
+            if(!Permissions.ready(this)||!Permissions.background(this)){finish("Cofnięto uprawnienia. Udostępnianie zatrzymane.");return;}
             long now=SystemClock.elapsedRealtime();
-            if(now>=nextPairCheck){
+            if(now>=nextPairCheck||refreshRequested){
+                refreshRequested=false;
                 nextPairCheck=now+10000;
                 PairState.State state=PairState.check(this,new Vault(this),credentials);
                 if(!active)return;
@@ -124,9 +127,15 @@ public final class TrackingService extends Service implements LocationListener {
             }
             delay=config.interval;
             if(!config.ready()){gpsRate(0);publish("Administrator musi skonfigurować wszystkie trzy strefy");config=null;delay=5;return;}
-            if(!(Build.VERSION.SDK_INT>=28?locations.isLocationEnabled():(locations.isProviderEnabled(LocationManager.GPS_PROVIDER)||locations.isProviderEnabled(LocationManager.NETWORK_PROVIDER)))){publish("Włącz lokalizację w telefonie");return;}
+            if(!(Build.VERSION.SDK_INT>=28?locations.isLocationEnabled():(locations.isProviderEnabled(LocationManager.GPS_PROVIDER)||locations.isProviderEnabled(LocationManager.NETWORK_PROVIDER)))){gpsRate(0);PairState.clearTelemetry();publish("Włącz lokalizację w telefonie");return;}
+            if(!Permissions.bluetoothOn(this)){PairState.clearTelemetry();publish("Włącz Bluetooth w telefonie");return;}
+            String chosen=new Vault(this).car();
+            if(!chosen.equals(selectedMacs)){
+                if(chosen.isEmpty()){finish("Nie wybrano samochodu");return;}
+                bluetooth.close();bluetooth=new CarBluetooth(this,chosen);selectedMacs=chosen;PairState.clearTelemetry();
+            }
             Boolean bt=bluetooth.connected();
-            PairState.localBt=bt==null?"Nieznany":bt?"Połączony":"Rozłączony";
+            PairState.localBt=bt==null?"Nieznany":bt?"Połączony • "+bluetooth.connectedName():"Rozłączony";
             Location l=latest();
             double distance=l==null?Double.NaN:Geo.distance(l.getLatitude(),l.getLongitude(),config.zones[0][0],config.zones[0][1]);
             long relaxed=Math.max(1000,Math.min(10000,(long)(config.maxAge*1000/3)));
@@ -134,8 +143,9 @@ public final class TrackingService extends Service implements LocationListener {
             gpsRate(rate);
             PairState.localDistance=Double.isFinite(distance)?Math.round(distance)+" m":"—";
             PairState.localGps=l==null?"Brak świeżego GPS":Math.round(l.getAccuracy())+" m";
-            if(l==null){publish("Oczekiwanie na świeżą lokalizację GPS");return;}
-            if(bt==null){publish("Oczekiwanie na stan połączenia samochodu");return;}
+            if(l==null){PairState.localSpeed=PairState.localZones="—";PairState.localSampleAt=-1;publish("Oczekiwanie na świeżą lokalizację GPS");return;}
+            PairState.localSampleAt=SystemClock.elapsedRealtime()-ageMillis(l);PairState.localMaxAgeMs=(long)(config.maxAge*1000);
+            if(bt==null){PairState.localSpeed=PairState.localZones="—";publish("Oczekiwanie na stan połączenia samochodu");return;}
             double speed=l.hasSpeed()?l.getSpeed()*3.6:Double.NaN;
             if(!Double.isFinite(speed)||speed<0||speed>500)speed=Double.NaN;
             double lat=l.getLatitude(),lon=l.getLongitude();
@@ -196,7 +206,8 @@ public final class TrackingService extends Service implements LocationListener {
         if(bluetooth!=null)bluetooth.close();
         gps=null;network=null;config=null;credentials=null;PairState.localGps=PairState.localBt=PairState.localDistance=PairState.localSpeed=PairState.localZones="—";
         main.removeCallbacksAndMessages(null);stopForeground(STOP_FOREGROUND_REMOVE);
-        if(!terminal)status="Udostępnianie zatrzymane";
+        PairState.clearTelemetry();
+        if(!terminal){status="Udostępnianie zatrzymane";if(options!=null&&options.wanted())ServiceHealth.alert(this,"Usługa Smart Gate została zatrzymana. Otwórz aplikację.");}
         GateWidget.refresh(this);super.onDestroy();
     }
 }

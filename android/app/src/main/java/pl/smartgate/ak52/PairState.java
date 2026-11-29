@@ -18,7 +18,10 @@ final class PairState {
     static volatile String localGps="—",localBt="—",localDistance="—",localSpeed="—";
     static volatile long lastReport=0;
     static volatile String localZones="—";
-    static synchronized void reset(){state=State.UNKNOWN;checkedAt=-1;invalidNotice="";snapshot=new JSONObject();snapshotAt=-1;snapshotWall=0;lastReport=0;localGps=localBt=localDistance=localSpeed=localZones="—";}
+    static volatile long localSampleAt=-1,localMaxAgeMs=15000;
+    static boolean telemetryRecent(){return TrackingService.running&&localSampleAt>=0&&SystemClock.elapsedRealtime()-localSampleAt<=localMaxAgeMs;}
+    static void clearTelemetry(){localSampleAt=-1;localGps=localBt=localDistance=localSpeed=localZones="—";}
+    static synchronized void reset(){state=State.UNKNOWN;checkedAt=-1;invalidNotice="";snapshot=new JSONObject();snapshotAt=-1;snapshotWall=0;lastReport=0;clearTelemetry();}
     static synchronized void paired(){state=State.ACTIVE;checkedAt=SystemClock.elapsedRealtime();invalidNotice="";}
     static String label(State s){
         return switch(s){

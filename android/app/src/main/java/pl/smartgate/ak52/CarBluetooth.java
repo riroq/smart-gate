@@ -40,20 +40,23 @@ final class CarBluetooth implements AutoCloseable {
         if(Build.VERSION.SDK_INT>=33)c.registerReceiver(receiver,f,Context.RECEIVER_EXPORTED);else c.registerReceiver(receiver,f);registered=true;
         try{adapter.getProfileProxy(c,listener,BluetoothProfile.A2DP);adapter.getProfileProxy(c,listener,BluetoothProfile.HEADSET);}catch(SecurityException ignored){}
     }
+    private volatile String connectedName="";
+    String connectedName(){return connectedName;}
+    private String name(BluetoothDevice d){try{String n=d.getName();return n==null||n.isEmpty()?"Wybrany samochód":n;}catch(Exception e){return "Wybrany samochód";}}
     private Boolean profile(BluetoothProfile p){
         if(p==null)return null;
         try{List<BluetoothDevice> list=p.getConnectedDevices();if(list==null)return null;
-            for(BluetoothDevice d:list)if(macs.contains(d.getAddress().toUpperCase(Locale.ROOT)))return true;
+            for(BluetoothDevice d:list)if(macs.contains(d.getAddress().toUpperCase(Locale.ROOT))){connectedName=name(d);return true;}
             return false;
         }catch(Exception e){return null;}
     }
     Boolean connected(){
         if(closed||adapter==null)return null;
         try{
-            if(!adapter.isEnabled())return false;
+            connectedName="";if(!adapter.isEnabled())return null;
             Boolean a=profile(a2dp),h=profile(headset);
             if(Boolean.TRUE.equals(a)||Boolean.TRUE.equals(h))return true;
-            if(acl.containsValue(Boolean.TRUE))return true;
+            if(acl.containsValue(Boolean.TRUE))return null; // ACL alone may be stale; require a connected car profile
             return Boolean.FALSE.equals(a)&&Boolean.FALSE.equals(h)?Boolean.FALSE:null;
         }catch(SecurityException e){return null;}
     }
