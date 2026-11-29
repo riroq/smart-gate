@@ -1,0 +1,20 @@
+name: Smart Gate tests
+on:
+  push:
+    branches: [smart-gate-0.5.0, main]
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install cryptography qrcode
+      - run: python -m compileall -q custom_components tests
+      - run: python -m unittest discover -s tests -v
+      - run: node --check custom_components/smart_gate/frontend/panel.js

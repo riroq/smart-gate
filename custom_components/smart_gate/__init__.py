@@ -1,4 +1,4 @@
-"""Smart Gate: pairing and private telemetry prototype. No gate actuation."""
+"""Smart Gate: private telemetry, gate monitoring and guarded automation."""
 from __future__ import annotations
 import asyncio
 import base64
@@ -25,6 +25,7 @@ from .protocol import digest, new_secret, valid_base, validate_report
 from .pairing import DURATIONS, PairLimiter, issue, consume, revoke, normalize_code, reveal, prune, replace_code
 from .security import InviteVault, ReportSession, revision
 from .logic import number, in_zone, bluetooth_connected, evaluate
+from .gate import DEFAULTS, PAIRS, GateState, position, valid_mapping, new_guard, guard_step, prune_history
 from .companion import discover, validate_selection
 from datetime import datetime, timezone
 import re
@@ -44,6 +45,13 @@ class Manager:
         self.sessions = {}
         self.phones = {}
         self.settings = {"base": "", "gate": "", "zone": "zone.home", "zone_reset": "", "zone_home": "zone.home", "interval": 2, "gate_state_entity": "", "closed_state": "closed", "min_speed": 3.0, "max_accuracy": 25.0, "max_age": 15.0}
+        self.settings.update(DEFAULTS)
+        self.gate_state = GateState()
+        self.guard = {}
+        self.cycle_seen = False
+        self.gate_samples = []
+        self.history = []
+        self.decision_times = {}
         self.pending = {}
         self.pair_limiter = PairLimiter()
         self.reports = {}
@@ -58,6 +66,8 @@ class Manager:
             p.setdefault("locked", True)
             p.setdefault("source", "app")
         self.settings.update(data.get("settings", {}))
+        self.guard = data.get("guard", {})
+        self.history = prune_history(data.get("history", []), time.time(), self.settings["history_days"])
         self.pending = data.get("pending", {})
         dirty = prune(self.pending)
         key_data = await self.key_store.async_load()
@@ -73,13 +83,74 @@ class Manager:
             await self.save()
 
     async def save(self):
-        await self.store.async_save({"phones": self.phones, "settings": self.settings, "pending": self.pending})
+        await self.store.async_save({"phones": self.phones, "settings": self.settings, "pending": self.pending, "guard": self.guard, "history": self.history})
+
+    def record(self, kind, message, phone_id=None, name=None, actor=None):
+        now = time.time()
+        if kind == "decision":
+            key = (phone_id, message)
+            if now - self.decision_times.get(key, 0) < 60:
+                return False
+            self.decision_times[key] = now
+        p = self.phones.get(phone_id, {})
+        self.history.append({"time": now, "kind": kind, "message": message,
+                             "phone_id": phone_id, "name": name or p.get("name") or "System",
+                             "car": p.get("car", ""), "actor": actor})
+        self.history = prune_history(self.history, now, self.settings["history_days"])
+        return True
+
+    def sample_gate(self):
+        states = [self.hass.states.get(self.settings[k]) if self.settings[k] else None for k in ("sensor_1", "sensor_2")]
+        return position(self.settings, *(s.state if s else None for s in states))
+
+    @callback
+    def gate_event(self, event):
+        if event.data.get("entity_id") in (self.settings["sensor_1"], self.settings["sensor_2"]):
+            self.gate_samples.append(self.sample_gate())
+            self.hass.async_create_task(self.flush_gate())
+
+    async def flush_gate(self):
+        async with self.lock:
+            if self.process_gate():
+                await self.save()
+                self.changed()
+
+    def process_gate(self):
+        dirty = False
+        samples, self.gate_samples = self.gate_samples, []
+        for pos in samples + [self.sample_gate()]:
+            old_pos, old_state = self.gate_state.position, self.gate_state.state
+            self.gate_state.observe(pos)
+            if self.guard and pos in ("middle", "open"):
+                self.cycle_seen = True
+            # Only a closure transition after observing nonclosed in this process
+            # releases the persisted guard. A restart snapshot is not an ACK.
+            g, event = guard_step(self.guard, pos, time.time(), self.cycle_seen and old_pos != "closed")
+            if old_state != self.gate_state.state or old_pos != pos:
+                label = {"closed":"zamknięta", "open":"otwarta", "opening":"prawdopodobnie otwiera się",
+                         "closing":"prawdopodobnie zamyka się", "unknown":"stan lub kierunek nieznany",
+                         "unavailable":"czujnik niedostępny"}[self.gate_state.state]
+                self.record("gate", "Brama – " + label)
+                dirty = True
+            if event:
+                self.record("error" if event == "no_response" else "lock",
+                            {"cycle_started":"Potwierdzono rozpoczęcie cyklu",
+                             "cycle_finished":"Zwolniono blokadę globalną po zamknięciu",
+                             "no_response":"Brak potwierdzenia reakcji po 10 s; blokada pozostaje aktywna"}[event],
+                            self.guard.get("owner"), self.guard.get("name"))
+                dirty = True
+            if g != self.guard:
+                self.guard = g
+                dirty = True
+                if not g:
+                    self.cycle_seen = False
+        return dirty
 
     def changed(self):
         async_dispatcher_send(self.hass, SIGNAL)
 
     def public(self):
-        return {"settings": self.settings, "pending": [{"id":v["id"],"name":v["name"],"expires":v["expires"],"recoverable":bool(v.get("sealed"))} for v in self.pending.values() if v["expires"] > time.time()], "phones": [dict(id=i, name=p["name"], enabled=p["enabled"], source=p.get("source","app"), locked=p.get("locked",True), last_simulated_open=p.get("last_simulated_open"), tracker=p.get("tracker"), bluetooth=p.get("bluetooth"), mac=p.get("mac"), diagnostics=self.diagnostics.get(i), online=self.fresh(i), report=self.reports.get(i, {}).get("data") if self.fresh(i) else None) for i,p in self.phones.items()]}
+        return {"settings": self.settings, "gate_position": self.gate_state.position, "gate_status": self.gate_state.state, "guard": self.guard, "pending": [{"id":v["id"],"name":v["name"],"expires":v["expires"],"recoverable":bool(v.get("sealed"))} for v in self.pending.values() if v["expires"] > time.time()], "phones": [dict(id=i, name=p["name"], car=p.get("car",""), enabled=p["enabled"], source=p.get("source","app"), locked=p.get("locked",True), last_simulated_open=p.get("last_simulated_open"), tracker=p.get("tracker"), bluetooth=p.get("bluetooth"), mac=p.get("mac"), diagnostics=self.diagnostics.get(i), online=self.fresh(i), report=self.reports.get(i, {}).get("data") if self.fresh(i) else None) for i,p in self.phones.items()]}
 
     def fresh(self, i):
         return bool(self.phones.get(i, {}).get("enabled") and i in self.reports and time.monotonic()-self.reports[i]["at"] <= self.settings["max_age"])
@@ -94,7 +165,7 @@ class Manager:
     def mobile_config(self, session):
         geofences = {"gate": self.geofence("zone"), "reset": self.geofence("zone_reset"), "home": self.geofence("zone_home")}
         config = {"interval": self.settings["interval"], "geofences": geofences, "thresholds": {k:self.settings[k] for k in ("min_speed","max_accuracy","max_age")}}
-        return {**config, "geofence": geofences["gate"], "config_revision": revision(config), "session": session.id, "protocol": 2, "server_time": time.time(), "privacy": "local_geofence", "test_mode": True}
+        return {**config, "geofence": geofences["gate"], "config_revision": revision(config), "session": session.id, "protocol": 2, "server_time": time.time(), "privacy": "local_geofence", "test_mode": self.settings["test_mode"], "gate_status": self.gate_state.state}
 
     def start_session(self, i):
         self.sessions[i] = ReportSession()
@@ -117,17 +188,22 @@ class Manager:
         for name, key in (("near_gate","zone"), ("near_reset","zone_reset"), ("near_home","zone_home")):
             data[name] = in_zone(a.get("latitude"), a.get("longitude"), self.geofence(key))
         data["moving"] = data["speed_kmh"] is not None and data["speed_kmh"] >= self.settings["min_speed"]
-        if age < 0 or age > self.settings["max_age"]:
+        if age < 0 or (age > self.settings["max_age"] and not (data["near_home"] is True and data["bluetooth_connected"] is False)):
             return None
         return {"data": data, "at": mono, "wall": stamp}
 
     async def tick(self, now):
         async with self.lock:
             mono, wall = time.monotonic(), time.time()
-            state = self.hass.states.get(self.settings["gate_state_entity"]) if self.settings["gate_state_entity"] else None
+            dirty = self.process_gate()
+            simulated_this_tick = False
             zones_valid = all(self.geofence(k) is not None for k in ("zone","zone_reset","zone_home")) and self.settings["zone"] != self.settings["zone_reset"]
-            settings = dict(self.settings, zones_valid=zones_valid)
-            dirty = prune(self.pending, wall)
+            settings = dict(self.settings, zones_valid=zones_valid, closed_state="closed")
+            dirty = prune(self.pending, wall) or dirty
+            retained = prune_history(self.history, wall, self.settings["history_days"])
+            if len(retained) != len(self.history):
+                self.history = retained
+                dirty = True
             for i, p in list(self.phones.items()):
                 if p.get("source") == "companion":
                     report = self.companion_report(p,wall,mono) if p.get("enabled") else None
@@ -145,7 +221,22 @@ class Manager:
                 if r and elapsed > self.settings["max_age"]:
                     self.reports.pop(i,None)
                     r = None
-                locked, timer, diag = evaluate(p, r["data"] if r else None, elapsed, settings, state.state if state else None, mono, self.disconnect_timers.get(i))
+                settings["global_blocked"] = bool(self.guard) or simulated_this_tick
+                # Until the mobile app and trust model have been tested, app
+                # telemetry cannot authorize physical actuation.
+                settings["automation_enabled"] = self.settings["automation_enabled"] and (
+                    self.settings["test_mode"] or p.get("source") == "companion")
+                old_diag = self.diagnostics.get(i, {})
+                locked, timer, diag = evaluate(p, r["data"] if r else None, elapsed, settings, self.gate_state.position, mono, self.disconnect_timers.get(i))
+                if not self.settings["test_mode"] and p.get("source") == "app":
+                    diag["reason"] = "Raport aplikacji – sterowanie rzeczywiste jeszcze niedostępne"
+                bt = r["data"].get("bluetooth_connected") if r else None
+                diag["bt"] = bt
+                if old_diag.get("bt") != bt and bt is not None:
+                    self.record("bluetooth", "Połączono Bluetooth" if bt else "Rozłączono Bluetooth", i)
+                    dirty = True
+                if r and r["data"].get("near_gate") is True and old_diag.get("reason") != diag["reason"] and not diag["simulated_open"]:
+                    dirty = self.record("decision", diag["reason"], i) or dirty
                 if timer is None:
                     self.disconnect_timers.pop(i,None)
                 else:
@@ -153,10 +244,40 @@ class Manager:
                 self.diagnostics[i] = diag
                 if locked != p.get("locked",True):
                     p["locked"] = locked
+                    self.record("lock", "Aktywowano blokadę indywidualną" if locked else "Zresetowano blokadę indywidualną", i)
                     dirty = True
                 if diag["simulated_open"]:
-                    p["last_simulated_open"] = wall
-                    dirty = True
+                    if self.settings["test_mode"]:
+                        simulated_this_tick = True
+                        p["last_simulated_open"] = wall
+                        self.record("gate", "Symulacja – wysłano by impuls", i)
+                        dirty = True
+                    else:
+                        target = self.settings["gate"]
+                        if not target.startswith("button.") or self.hass.states.get(target) is None or self.hass.states.get(target).state == "unavailable" or self.sample_gate() != "closed":
+                            self.record("error", "Impuls anulowany – brak potwierdzenia zamknięcia lub niedostępny przycisk", i)
+                            dirty = True
+                            continue
+                        self.guard = new_guard(i, p["name"], time.time())
+                        self.cycle_seen = False
+                        self.record("lock", "Zarezerwowano pojedynczy impuls", i)
+                        # Persist both locks BEFORE any possible physical action.
+                        await self.save()
+                        # State may change while storage is being written. Do not
+                        # send if a transition was received or position changed.
+                        if self.gate_samples or self.sample_gate() != "closed":
+                            self.guard = {}
+                            self.record("error", "Impuls anulowany – zmiana stanu przed wysłaniem", i)
+                            await self.save()
+                            continue
+                        try:
+                            await self.hass.services.async_call("button", "press", {"entity_id": target}, blocking=True)
+                            self.record("gate", "Wysłano impuls otwierający", i)
+                            diag["reason"] = "Wysłano impuls – oczekiwanie na reakcję"
+                        except Exception:
+                            self.record("error", "Błąd wywołania przycisku; nie ponawiam impulsu", i)
+                            diag["reason"] = "Błąd wywołania przycisku"
+                        dirty = True
             if dirty:
                 await self.save()
             self.changed()
@@ -178,8 +299,9 @@ async def async_setup_entry(hass, entry):
     await m.load()
     hass.data[DOMAIN]["manager"] = m
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-    await panel_custom.async_register_panel(hass, frontend_url_path="smart-gate", webcomponent_name="smart-gate-panel", sidebar_title="Smart Gate", sidebar_icon="mdi:gate", module_url="/smart_gate_panel.js?v=043", require_admin=True)
-    entry.async_on_unload(async_track_time_interval(hass, m.tick, timedelta(seconds=2)))
+    await panel_custom.async_register_panel(hass, frontend_url_path="smart-gate", webcomponent_name="smart-gate-panel", sidebar_title="Smart Gate", sidebar_icon="mdi:gate", module_url="/smart_gate_panel.js?v=050", require_admin=True)
+    entry.async_on_unload(hass.bus.async_listen("state_changed", m.gate_event))
+    entry.async_on_unload(async_track_time_interval(hass, m.tick, timedelta(seconds=1)))
     return True
 
 async def async_unload_entry(hass, entry):
@@ -221,6 +343,7 @@ class PairView(HomeAssistantView):
                 return api_response({"error":"invalid_code"}, 403)
             i, token = secrets.token_hex(16), new_secret()
             m.phones[i] = {"name": item["name"], "enabled": True, "hash": digest(token), "source": "app", "locked": True}
+            m.record("admin", "Sparowano telefon", i)
             try:
                 await m.save()
             except Exception:
@@ -316,7 +439,7 @@ async def invitation_response(m, code, item):
         _LOGGER.warning("Smart Gate: QR rendering failed (%s); manual code is available", type(exc).__name__)
     return {"qr":qr,"code":code,"name":item["name"],"url":m.settings["base"],"invite_id":item["id"],"expires_at":item["expires"],"expires_in":max(0,item["expires"]-time.time())}
 
-@websocket_api.websocket_command({vol.Required("type"): "smart_gate/manage", vol.Required("action"): vol.In(["list","settings","pair","revoke_pair","enable","remove","add_companion","reset_lock","companion_devices","show_pair","replace_pair"]), vol.Optional("name"): str, vol.Optional("enabled"): bool, vol.Optional("base"): str, vol.Optional("gate"): str, vol.Optional("zone"): str, vol.Optional("zone_reset"): str, vol.Optional("zone_home"): str, vol.Optional("interval"): vol.In([1,2,5]), vol.Optional("duration"): vol.In(DURATIONS), vol.Optional("gate_state_entity"): str, vol.Optional("closed_state"): str, vol.Optional("min_speed"): vol.Coerce(float), vol.Optional("max_accuracy"): vol.Coerce(float), vol.Optional("max_age"): vol.Coerce(float), vol.Optional("tracker"): str, vol.Optional("bluetooth"): str, vol.Optional("mac"): str, vol.Optional("device_id"): str})
+@websocket_api.websocket_command({vol.Required("type"): "smart_gate/manage", vol.Required("action"): vol.In(["list","settings","pair","revoke_pair","enable","remove","add_companion","reset_lock","companion_devices","show_pair","replace_pair","history","clear_history","reset_global","pause","phone_details"]), vol.Optional("name"): str, vol.Optional("enabled"): bool, vol.Optional("base"): str, vol.Optional("gate"): str, vol.Optional("zone"): str, vol.Optional("zone_reset"): str, vol.Optional("zone_home"): str, vol.Optional("interval"): vol.In([1,2,5]), vol.Optional("duration"): vol.In(DURATIONS), vol.Optional("gate_state_entity"): str, vol.Optional("closed_state"): str, vol.Optional("min_speed"): vol.Coerce(float), vol.Optional("max_accuracy"): vol.Coerce(float), vol.Optional("max_age"): vol.Coerce(float), vol.Optional("tracker"): str, vol.Optional("bluetooth"): str, vol.Optional("mac"): str, vol.Optional("device_id"): str, vol.Optional("sensor_1"): str, vol.Optional("sensor_2"): str, vol.Optional("position_closed"): vol.In(PAIRS), vol.Optional("position_middle"): vol.In(PAIRS), vol.Optional("position_open"): vol.In(PAIRS), vol.Optional("automation_enabled"): bool, vol.Optional("test_mode"): bool, vol.Optional("bt_reset_seconds"): vol.All(int, vol.Range(min=10,max=3600)), vol.Optional("history_days"): vol.In([7,14,30,90]), vol.Optional("confirmed"): bool, vol.Optional("display_name"): str, vol.Optional("car"): str})
 @websocket_api.require_admin
 @websocket_api.async_response
 async def ws_manage(hass, connection, msg):
@@ -328,6 +451,28 @@ async def ws_manage(hass, connection, msg):
     try:
         async with m.lock:
             if action == "list":
+                result = m.public()
+            elif action == "pause":
+                m.settings["automation_enabled"] = False
+                m.record("admin", "Wyłączono automatykę globalną", actor=connection.user.name)
+                await m.save()
+                m.changed()
+                result = m.public()
+            elif action == "history":
+                result = prune_history(m.history, time.time(), m.settings["history_days"])
+            elif action == "clear_history":
+                m.history = []
+                m.decision_times.clear()
+                m.record("admin", "Wyczyszczono historię", actor=connection.user.name)
+                await m.save()
+                result = m.history
+            elif action == "reset_global":
+                if m.settings["automation_enabled"] or not msg.get("confirmed") or m.sample_gate() != "closed":
+                    raise ValueError("Wyłącz automatykę i fizycznie potwierdź zamknięcie bramy.")
+                m.guard = {}
+                m.cycle_seen = False
+                m.record("admin", "Ręcznie zwolniono blokadę globalną", actor=connection.user.name)
+                await m.save()
                 result = m.public()
             elif action == "companion_devices":
                 result = discover(hass)
@@ -352,15 +497,36 @@ async def ws_manage(hass, connection, msg):
                 for k, low, high in (("min_speed",0.1,50),("max_accuracy",1,100),("max_age",1,60)):
                     if not low <= values[k] <= high:
                         raise ValueError("Nieprawidłowy próg: " + k)
-                new = {"base":base,"gate":gate,**zones,"interval":msg.get("interval",2),"gate_state_entity":state_entity,"closed_state":closed,**values}
-                if new != m.settings:
+                extra = {k:msg.get(k,m.settings[k]) for k in DEFAULTS}
+                for k in ("sensor_1", "sensor_2"):
+                    if not extra[k].startswith("binary_sensor.") or hass.states.get(extra[k]) is None:
+                        raise ValueError("Wybierz istniejący czujnik: " + k)
+                if not valid_mapping(extra):
+                    raise ValueError("Wybierz dwa różne czujniki i trzy różne kombinacje ON/OFF")
+                if not extra["test_mode"] and (not gate.startswith("button.") or (extra["automation_enabled"] and not msg.get("confirmed"))):
+                    raise ValueError("Tryb rzeczywisty wymaga przycisku impulsowego i potwierdzenia wyłączenia starej automatyzacji")
+                if m.guard and (any(extra[k] != m.settings[k] for k in ("sensor_1","sensor_2","position_closed","position_middle","position_open")) or gate != m.settings["gate"]):
+                    raise ValueError("Najpierw bezpiecznie zwolnij blokadę globalną")
+                new = {**m.settings,"base":base,"gate":gate,**zones,"interval":msg.get("interval",2),"gate_state_entity":state_entity,"closed_state":closed,**values,**extra}
+                if any(new[k] != m.settings[k] for k in ("sensor_1","sensor_2","position_closed","position_middle","position_open")):
+                    m.gate_state = GateState()
+                    m.gate_samples.clear()
+                    m.cycle_seen = False
+                if any(new[k] != m.settings[k] for k in new if k not in ("history_days","automation_enabled")):
                     for p in m.phones.values():
                         p["locked"] = True
                     m.disconnect_timers.clear()
                     m.reports.clear()
                     m.diagnostics.clear()
+                if new != m.settings:
+                    m.record("admin", "Zmieniono konfigurację Smart Gate", actor=connection.user.name)
+                old_settings = m.settings
                 m.settings = new
-                await m.save()
+                try:
+                    await m.save()
+                except Exception:
+                    m.settings = {**old_settings, "automation_enabled": False}
+                    raise ValueError("Nie zapisano konfiguracji. Automatyka wyłączona w pamięci; sprawdź logi HA.") from None
                 m.changed()
                 result = m.public()
             elif action == "add_companion":
@@ -373,6 +539,7 @@ async def ws_manage(hass, connection, msg):
                     raise ValueError("Ten lokalizator został już dodany")
                 i = secrets.token_hex(16)
                 m.phones[i] = {"name":name,"enabled":True,"source":"companion","locked":True,"tracker":tracker,"bluetooth":bluetooth,"mac":mac,"companion_device_id":device["id"]}
+                m.record("admin", "Dodano telefon Companion", i, actor=connection.user.name)
                 await m.save()
                 m.changed()
                 result = m.public()
@@ -413,6 +580,17 @@ async def ws_manage(hass, connection, msg):
                 p = m.phones.get(phone_id)
                 if not p:
                     raise ValueError("Nieznany telefon")
+                if action == "phone_details":
+                    name = msg.get("display_name", "").strip()
+                    car = msg.get("car", "").strip()
+                    if not 1 <= len(name) <= 80 or len(car) > 80:
+                        raise ValueError("Nieprawidłowa nazwa użytkownika lub samochodu")
+                    p.update(name=name, car=car)
+                    m.record("admin", "Zmieniono dane użytkownika", phone_id, actor=connection.user.name)
+                    await m.save()
+                    m.changed()
+                    connection.send_result(msg["id"], m.public())
+                    return
                 if action == "enable":
                     p["enabled"] = msg["enabled"]
                     p["locked"] = True
@@ -422,6 +600,8 @@ async def ws_manage(hass, connection, msg):
                     p["locked"] = False
                 else:
                     m.phones.pop(phone_id)
+                    m.decision_times = {k:v for k,v in m.decision_times.items() if k[0] != phone_id}
+                m.record("admin", {"enable":"Włączono telefon" if p.get("enabled") else "Wyłączono telefon", "reset_lock":"Ręcznie zwolniono blokadę indywidualną", "remove":"Usunięto telefon"}[action], phone_id, p["name"], connection.user.name)
                 m.reports.pop(phone_id, None)
                 if action in ("enable","remove"):
                     m.sessions.pop(phone_id,None)
