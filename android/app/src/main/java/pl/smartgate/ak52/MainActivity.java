@@ -48,9 +48,9 @@ public final class MainActivity extends Activity {
         LinearLayout outer=new LinearLayout(this);outer.setOrientation(LinearLayout.VERTICAL);outer.setBackgroundColor(BG);setContentView(outer);
         ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);outer.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         body=new LinearLayout(this);body.setOrientation(LinearLayout.VERTICAL);body.setPadding(dp(16),dp(16),dp(16),dp(24));scroll.addView(body);
-        LinearLayout header=new LinearLayout(this);header.setGravity(Gravity.CENTER_VERTICAL);
-        ImageView logo=new ImageView(this);logo.setImageResource(R.drawable.smart_gate);logo.setContentDescription("Smart Gate AK 52");logo.setScaleType(ImageView.ScaleType.FIT_CENTER);header.addView(logo,new LinearLayout.LayoutParams(dp(72),dp(72)));
-        LinearLayout heading=new LinearLayout(this);heading.setOrientation(LinearLayout.VERTICAL);heading.addView(text("Smart Gate",26,INK,true));heading.addView(text("Armii Krajowej 52 • 0.2.0 TEST",12,CYAN,false));header.addView(heading,new LinearLayout.LayoutParams(0,-2,1));body.addView(header);
+        LinearLayout header=new LinearLayout(this);header.setOrientation(LinearLayout.VERTICAL);header.setGravity(Gravity.CENTER_HORIZONTAL);
+        ImageView banner=new ImageView(this);banner.setImageResource(day?R.drawable.smart_gate_banner_light:R.drawable.smart_gate_banner_dark);banner.setContentDescription("Smart Gate AK 52");banner.setAdjustViewBounds(true);banner.setMaxHeight(dp(160));banner.setScaleType(ImageView.ScaleType.FIT_CENTER);header.addView(banner,new LinearLayout.LayoutParams(-1,-2));
+        TextView version=text("Wersja aplikacji: "+appVersion(),12,MUTED,false);version.setGravity(Gravity.CENTER);header.addView(version,new LinearLayout.LayoutParams(-1,-2));body.addView(header);
         home=page();settings=page();diagnostic=page();
         LinearLayout state=card(home,"Stan bramy");
         gate=new GateView(this);state.addView(gate,new LinearLayout.LayoutParams(-1,dp(150)));
@@ -80,8 +80,11 @@ public final class MainActivity extends Activity {
         backgroundButton=button("Zezwól na lokalizację w tle",this::backgroundPermission);permissions.addView(backgroundButton);
         batteryStatus=text("",14,MUTED,false);permissions.addView(batteryStatus);
         permissions.addView(button("Ustawienia baterii Androida",()->{try{startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));}catch(Exception e){openAppSettings();}}));
-        permissions.addView(button("Ustawienia aplikacji / autostartu",this::openAppSettings));
-        note(permissions,"Xiaomi / HyperOS: w ustawieniach aplikacji włącz Autostart w tle i ustaw baterię na Bez ograniczeń. Android nie udostępnia wiarygodnego odczytu tego przełącznika producenta.");
+        permissions.addView(button("Ustawienia aplikacji",this::openAppSettings));
+        if(isXiaomi()){
+            permissions.addView(button("Autostart w tle — Xiaomi / HyperOS",this::openXiaomiAutostart));
+            note(permissions,"Włącz Smart Gate AK 52 na liście autostartu w tle. Jeśli ekran nie otworzy się bezpośrednio: Ustawienia → Aplikacje → Autostart w tle (lub Aplikacje → Uprawnienia → Autostart w tle). Ustaw baterię na Bez ograniczeń. System nie udostępnia wiarygodnego odczytu przełącznika HyperOS.");
+        }
         boot=option(permissions,"Uruchamiaj po restarcie telefonu","boot",false,()->{if(options.get("boot",false)&&!Permissions.background(this))backgroundPermission();});
         events=option(permissions,"Powiadomienia o stanie bramy, symulacji i utracie połączenia","events",false,()->{});
         light=option(permissions,"Jasny motyw","light",false,this::recreate);
@@ -119,6 +122,15 @@ public final class MainActivity extends Activity {
     private EditText input(String hint,int type){EditText e=new EditText(this);e.setTextColor(INK);e.setHintTextColor(MUTED);e.setHint(hint);e.setInputType(type);e.setSingleLine(true);e.setSaveEnabled(false);return e;}
     private Button button(String s,Runnable action){Button b=new Button(this);b.setText(s);b.setTextColor(INK);b.setAllCaps(false);b.setBackgroundTintList(android.content.res.ColorStateList.valueOf(BG));b.setOnClickListener(v->action.run());return b;}
     private CheckBox option(LinearLayout p,String title,String key,boolean def,Runnable changed){CheckBox b=new CheckBox(this);b.setText(title);b.setTextColor(INK);b.setChecked(options.get(key,def));p.addView(b);b.setOnCheckedChangeListener((v,yes)->{options.set(key,yes);changed.run();});return b;}
+    private String appVersion(){try{return getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(Exception e){return "0.2.1";}}
+    private boolean isXiaomi(){String vendor=(Build.MANUFACTURER+" "+Build.BRAND).toLowerCase(Locale.ROOT);return vendor.contains("xiaomi")||vendor.contains("redmi")||vendor.contains("poco")||vendor.contains("blackshark");}
+    private boolean tryOpen(Intent i){try{startActivity(i);return true;}catch(ActivityNotFoundException|SecurityException e){return false;}}
+    private void openXiaomiAutostart(){
+        Intent direct=new Intent().setComponent(new ComponentName("com.miui.securitycenter","com.miui.permcenter.autostart.AutoStartManagementActivity"));
+        if(tryOpen(direct))return;
+        if(tryOpen(new Intent("miui.intent.action.OP_AUTO_START").setPackage("com.miui.securitycenter")))return;
+        new AlertDialog.Builder(this).setTitle("Autostart w tle — HyperOS").setMessage("Ten telefon nie udostępnia bezpośredniego skrótu. W ustawieniach wybierz Aplikacje → Autostart w tle (lub Uprawnienia → Autostart w tle) i włącz Smart Gate AK 52.").setPositiveButton("Otwórz ustawienia aplikacji systemu",(d,w)->{if(!tryOpen(new Intent(Settings.ACTION_APPLICATION_SETTINGS)))tryOpen(new Intent(Settings.ACTION_SETTINGS));}).setNegativeButton("Anuluj",null).show();
+    }
     private void openAppSettings(){startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+getPackageName())));}
     @Override protected void onResume(){super.onResume();resumed=true;render();poll(true);handler.removeCallbacks(ticker);handler.post(ticker);if(options.wanted()&&!TrackingService.running&&vault.has()&&Permissions.ready(this)&&Permissions.background(this))launchService();}
     @Override protected void onPause(){resumed=false;handler.removeCallbacks(ticker);super.onPause();}
@@ -211,5 +223,5 @@ public final class MainActivity extends Activity {
     private void startTracking(){if(!Permissions.ready(this)||!Permissions.background(this)||!vault.has()||PairState.state!=PairState.State.ACTIVE||!consent.isChecked()||vault.car().isEmpty()||checking)return;options.enable();launchService();}
     private void launchService(){if(starting||TrackingService.running||!options.wanted())return;try{starting=true;startForegroundService(new Intent(this,TrackingService.class));render();handler.postDelayed(()->{starting=false;render();},5000);}catch(Exception e){starting=false;Diagnostics.add("System odmówił uruchomienia usługi");render();}}
     private void stopTracking(){options.disable();starting=false;stopService(new Intent(this,TrackingService.class));render();}
-    private void exportLogs(){String log="Smart Gate 0.2.0\nStan: "+PairState.label(PairState.state)+"\n"+Diagnostics.export();Intent share=new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,log);startActivity(Intent.createChooser(share,"Udostępnij diagnostykę"));}
+    private void exportLogs(){String log="Smart Gate "+appVersion()+"\nStan: "+PairState.label(PairState.state)+"\n"+Diagnostics.export();Intent share=new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,log);startActivity(Intent.createChooser(share,"Udostępnij diagnostykę"));}
 }
