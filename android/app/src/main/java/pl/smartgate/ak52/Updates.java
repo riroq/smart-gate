@@ -23,7 +23,7 @@ final class Updates {
     private static SharedPreferences prefs(Context c){return c.getSharedPreferences("smart_gate_updates",Context.MODE_PRIVATE);}
     private static File file(Context c){return new File(new File(c.getCacheDir(),"updates"),"smart-gate.apk");}
     static String message(Context c){return prefs(c).getString("message","Brak informacji o aktualizacjach.");}
-    static boolean hasDownload(Context c){return file(c).isFile()||prefs(c).contains("available");}
+    static boolean hasDownload(Context c){try{return compare(prefs(c).getString("available","0.0.0"),installed(c,0).versionName)>0;}catch(Exception e){return false;}}
     private static void message(Context c,String v){prefs(c).edit().putString("message",v).apply();}
     static void schedule(Context c){
         WorkManager wm=WorkManager.getInstance(c);
@@ -94,7 +94,7 @@ final class Updates {
                 prefs(c).edit().putString("download_version",version).apply();message(c,"Aktualizacja "+version+" pobrana i zweryfikowana. Potwierdź instalację.");notify(c,version,"Aktualizacja gotowa do instalacji");
             }finally{conn.disconnect();tmp.delete();}
         }catch(SecurityException e){message(c,"Aktualizacja odrzucona — niezgodny pakiet, podpis lub suma kontrolna. Wersja debug może wymagać pierwszej instalacji podpisanego APK.");}
-        catch(Exception e){message(c,"Brak publikacji lub nie udało się sprawdzić aktualizacji. Spróbuj później.");}
+        catch(Exception e){String reason=e.getMessage();String hint="Błąd połączenia lub pobierania. Spróbuj później.";if("No Android release".equals(reason))hint="Brak opublikowanych wersji Android.";else if("No APK asset".equals(reason))hint="Wydanie nie zawiera pliku APK.";else if(reason!=null&&reason.matches("HTTP [0-9]{3}"))hint="GitHub zwrócił "+reason+". Spróbuj później.";else if("Wi-Fi disconnected".equals(reason))hint="Przerwano pobieranie: utracono Wi-Fi.";message(c,hint);}
     }
     private static void notify(Context c,String version,String body){
         String key=version+"|"+body;if(key.equals(prefs(c).getString("notified","")))return;

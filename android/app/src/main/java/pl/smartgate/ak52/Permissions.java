@@ -16,5 +16,7 @@ final class Permissions {
     }
     static boolean ready(Context c){return missing(c).length==0;}
     static boolean background(Context c){return Build.VERSION.SDK_INT<29||granted(c,Manifest.permission.ACCESS_BACKGROUND_LOCATION);}
+    static boolean locationOn(Context c){try{android.location.LocationManager m=c.getSystemService(android.location.LocationManager.class);return m!=null&&(Build.VERSION.SDK_INT>=28?m.isLocationEnabled():m.isProviderEnabled(android.location.LocationManager.GPS_PROVIDER)||m.isProviderEnabled(android.location.LocationManager.NETWORK_PROVIDER));}catch(Exception e){return false;}}
+    static boolean bluetoothOn(Context c){try{android.bluetooth.BluetoothManager m=c.getSystemService(android.bluetooth.BluetoothManager.class);return m!=null&&m.getAdapter()!=null&&m.getAdapter().isEnabled();}catch(Exception e){return false;}}
     private Permissions(){}
 }

@@ -32,6 +32,16 @@ def bluetooth_connected(state, devices, address):
     pattern = r"(?<![0-9A-Fa-f:])" + re.escape(address) + r"(?![0-9A-Fa-f:])"
     return any(re.search(pattern, str(x), re.I) for x in devices)
 
+def lock_reset_remaining(locked, fresh, zones_valid, data, timer, now, duration):
+    """Informational countdown only; never changes the lock or the timer."""
+    if not (locked and fresh and zones_valid and data and timer):
+        return None
+    if data.get("near_home") is not True or data.get("bluetooth_connected") is not False:
+        return None
+    if not (0 <= now - timer[1] <= 5 and timer[0] <= timer[1]):
+        return None
+    return max(0, math.ceil(duration - (now - timer[0])))
+
 def evaluate(p, data, elapsed, settings, gate_state, now, timer):
     """Return updated lock, disconnect timer, and a diagnostic; NEVER actuate."""
     blocked = bool(p.get("locked", True))

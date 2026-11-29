@@ -13,6 +13,18 @@ class LogicTests(unittest.TestCase):
         self.data = dict(gps_age_s=0,gps_accuracy=5,speed_kmh=10,bluetooth_connected=True,near_gate=True,near_reset=True,near_home=False)
     def check(self, data=None, elapsed=0, gate="closed", now=100, timer=None):
         return logic.evaluate(self.p,self.data if data is None else data,elapsed,self.s,gate,now,timer)
+    def test_countdown_from_server_timer(self):
+        d = dict(self.data, near_home=True, bluetooth_connected=False)
+        remaining = logic.lock_reset_remaining
+        self.assertEqual(remaining(True, True, True, d, (10, 98), 100, 120), 30)
+        self.assertEqual(remaining(True, True, True, d, (0, 119), 120, 120), 0)
+        self.assertIsNone(remaining(True, True, True, d, (10, 90), 100, 120))
+        self.assertIsNone(remaining(False, True, True, d, (10, 98), 100, 120))
+        self.assertIsNone(remaining(True, False, True, d, (10, 98), 100, 120))
+        self.assertIsNone(remaining(True, True, False, d, (10, 98), 100, 120))
+        self.assertIsNone(remaining(True, True, True, dict(d, bluetooth_connected=True), (10, 98), 100, 120))
+        self.assertIsNone(remaining(True, True, True, dict(d, near_home=False), (10, 98), 100, 120))
+
     def test_locked_initially(self):
         self.assertFalse(self.check()[2]["simulated_open"])
     def test_outside_and_reenter(self):
