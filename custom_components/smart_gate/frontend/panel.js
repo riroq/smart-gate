@@ -31,7 +31,7 @@ class SmartGatePanel extends HTMLElement {
     this.automation_enabled.add(new Option('Wyłączona','false'));this.automation_enabled.add(new Option('Włączona','true'));
     this.test_mode=field('Tryb działania',this.el('select'));
     this.test_mode.add(new Option('Testowy (bez impulsów)','true'));this.test_mode.add(new Option('Rzeczywisty (Companion)','false'));
-    this.gateInfo=this.el('p','','muted');settings.append(this.gateInfo);
+    this.gateInfo=this.el('p','','muted');settings.append(this.gateInfo,this.button('Wyłącz automatykę natychmiast',async()=>{await this.call('pause');this.automation_enabled.value='false';await this.refresh();}));
     settings.append(this.button('Ręcznie zwolnij blokadę globalną',async()=>{
       if(!confirm('Czy automatyka jest wyłączona i fizycznie sprawdziłeś, że brama jest całkowicie zamknięta i nieruchoma?'))return;
       await this.call('reset_global',{confirmed:true});await this.refresh();
@@ -111,7 +111,7 @@ class SmartGatePanel extends HTMLElement {
   async loadHistory(){
     this.historyData=await this.call('history');
     const sel=this.historyFilters.person,old=sel.value;
-    const names=new Map(this.historyData.map(e=>[e.phone_id||'system',e.name]));
+    const names=new Map(this.historyData.map(e=>[e.phone_id||'system',(e.name+(e.car?' · '+e.car:''))]));
     sel.replaceChildren(new Option('Wszyscy',''));
     for(const [id,name] of names)sel.add(new Option(name,id));
     if(names.has(old))sel.value=old;
@@ -121,19 +121,19 @@ class SmartGatePanel extends HTMLElement {
     const f=this.historyFilters,q=f.query.value.toLocaleLowerCase('pl');
     const from=f.from.value?new Date(f.from.value+'T00:00:00').getTime()/1000:-Infinity;
     const to=f.to.value?new Date(f.to.value+'T23:59:59.999').getTime()/1000:Infinity;
-    return this.historyData.filter(e=>(!f.person.value||(e.phone_id||'system')===f.person.value)&&(!f.kind.value||e.kind===f.kind.value)&&e.time>=from&&e.time<=to&&(!q||[e.name,e.message,e.actor].join(' ').toLocaleLowerCase('pl').includes(q))).reverse();
+    return this.historyData.filter(e=>(!f.person.value||(e.phone_id||'system')===f.person.value)&&(!f.kind.value||e.kind===f.kind.value)&&e.time>=from&&e.time<=to&&(!q||[e.name,e.car,e.message,e.actor].join(' ').toLocaleLowerCase('pl').includes(q))).reverse();
   }
   renderHistory(){
     const rows=this.filteredHistory();this.historyRows.replaceChildren(this.el('p','Zdarzenia: '+rows.length,'muted'));
     for(const e of rows.slice(0,500)){
       const row=this.el('div',undefined,'phone');
-      row.append(this.el('strong',e.name),this.el('p',e.message),this.el('p',new Date(e.time*1000).toLocaleString('pl-PL')+' • '+e.kind+(e.actor?' • Administrator: '+e.actor:''),'muted'));this.historyRows.append(row);
+      row.append(this.el('strong',e.name+(e.car?' · '+e.car:'')),this.el('p',e.message),this.el('p',new Date(e.time*1000).toLocaleString('pl-PL')+' • '+e.kind+(e.actor?' • Administrator: '+e.actor:''),'muted'));this.historyRows.append(row);
     }
     if(rows.length>500)this.historyRows.append(this.el('p','Pokazano najnowsze 500. Zawęź filtr lub wyeksportuj wszystkie wyniki.','muted'));
   }
   exportHistory(){
     const esc=v=>{let s=String(v??'');if(/^[=+@-]/.test(s.trim()))s="'"+s;return '"'+s.replaceAll('"','""')+'"';};
-    const rows=[['Czas','Użytkownik','Zdarzenie','Typ','Administrator'],...this.filteredHistory().map(e=>[new Date(e.time*1000).toISOString(),e.name,e.message,e.kind,e.actor])];
+    const rows=[['Czas','Użytkownik','Samochód','Zdarzenie','Typ','Administrator'],...this.filteredHistory().map(e=>[new Date(e.time*1000).toISOString(),e.name,e.car,e.message,e.kind,e.actor])];
     const a=this.el('a');a.href=URL.createObjectURL(new Blob(['\uFEFF'+rows.map(r=>r.map(esc).join(';')).join('\r\n')],{type:'text/csv;charset=utf-8'}));a.download='smart-gate-historia.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
   }
   updatePairHint(){
@@ -227,9 +227,9 @@ class SmartGatePanel extends HTMLElement {
       this.pendingList.append(row);
     }
   }
-  async refresh(){if(this._busy)return;this._busy=true;try{const activeAtStart=this.activeInvite;const x=await this.call('list');this.modeNotice.textContent=(x.settings.automation_enabled?'AUTOMATYKA WŁĄCZONA':'AUTOMATYKA WYŁĄCZONA')+' • '+(x.settings.test_mode?'TRYB TESTOWY':'TRYB RZECZYWISTY (Companion)');this.gateInfo.textContent='Stan: '+({closed:'zamknięta',opening:'prawdopodobnie otwiera się',open:'otwarta',closing:'prawdopodobnie zamyka się',unknown:'nieznany',unavailable:'niedostępna'}[x.gate_status]||'nieznany')+' • Blokada globalna: '+(x.guard?.phase||'nieaktywna');this.renderPending(x.pending||[],activeAtStart);this.list.replaceChildren();if(!x.phones.length)this.list.append(this.el('p','Brak telefonów.','muted'));const status=v=>v===true?'tak':v===false?'nie':'brak danych';for(const p of x.phones){const row=this.el('div',undefined,'phone');row.append(this.el('strong',p.name),this.el('p',!p.enabled?'Zablokowany':p.online?'Dane aktualne':'Brak aktualnych danych','muted'));row.append(this.el('p',(p.source==='companion'?'HA Companion':'Smart Gate Android')+' • '+(p.locked?'Blokada ponownego otwarcia aktywna':'Gotowy do oceny warunków')));
+  async refresh(){if(this._busy)return;this._busy=true;try{const activeAtStart=this.activeInvite;const x=await this.call('list');this.modeNotice.textContent=(x.settings.automation_enabled?'AUTOMATYKA WŁĄCZONA':'AUTOMATYKA WYŁĄCZONA')+' • '+(x.settings.test_mode?'TRYB TESTOWY':'TRYB RZECZYWISTY (Companion)');this.gateInfo.textContent='Stan: '+({closed:'zamknięta',opening:'prawdopodobnie otwiera się',open:'otwarta',closing:'prawdopodobnie zamyka się',unknown:'nieznany',unavailable:'niedostępna'}[x.gate_status]||'nieznany')+' • Blokada globalna: '+(x.guard?.phase||'nieaktywna');this.renderPending(x.pending||[],activeAtStart);this.list.replaceChildren();if(!x.phones.length)this.list.append(this.el('p','Brak telefonów.','muted'));const status=v=>v===true?'tak':v===false?'nie':'brak danych';for(const p of x.phones){const row=this.el('div',undefined,'phone');row.append(this.el('strong',p.name+(p.car?' · '+p.car:'')),this.el('p',!p.enabled?'Zablokowany':p.online?'Dane aktualne':'Brak aktualnych danych','muted'));row.append(this.el('p',(p.source==='companion'?'HA Companion':'Smart Gate Android')+' • '+(p.locked?'Blokada ponownego otwarcia aktywna':'Gotowy do oceny warunków')));
       if(p.diagnostics){row.append(this.el('p',p.diagnostics.reason));const names={gps_fresh:'Świeży GPS',gps_accurate:'Dokładny GPS',bluetooth:'Bluetooth',moving:'Prędkość',near_gate:'Strefa bramy',gate_closed:'Brama zamknięta',unlocked:'Brak blokady',zones_valid:'Strefy skonfigurowane'};row.append(this.el('p',Object.entries(p.diagnostics.checks||{}).map(([k,v])=>(v?'✓ ':'✗ ')+(names[k]||k)).join(' • '),'muted'));}
       if(p.last_simulated_open)row.append(this.el('p','Ostatnia symulacja otwarcia: '+new Date(p.last_simulated_open*1000).toLocaleString('pl-PL')));
-      if(p.report)row.append(this.el('p','Bluetooth: '+status(p.report.bluetooth_connected)+' • Brama: '+status(p.report.near_gate)+' • Bezpieczeństwo: '+status(p.report.near_reset)+' • Dom: '+status(p.report.near_home)+' • Ruch: '+status(p.report.moving)));row.append(this.button('Resetuj blokadę indywidualną',async()=>{if(confirm('Zresetować blokadę indywidualną tego telefonu?')){await this.call('reset_lock',{name:p.id});await this.refresh();}}),this.button(p.enabled?'Zablokuj':'Odblokuj',async()=>{await this.call('enable',{name:p.id,enabled:!p.enabled});await this.refresh();}),this.button('Usuń',async()=>{if(confirm('Usunąć telefon i unieważnić jego klucz?')){await this.call('remove',{name:p.id});await this.refresh();}}));this.list.append(row);}return x;}finally{this._busy=false;}}
+      if(p.report)row.append(this.el('p','Bluetooth: '+status(p.report.bluetooth_connected)+' • Brama: '+status(p.report.near_gate)+' • Bezpieczeństwo: '+status(p.report.near_reset)+' • Dom: '+status(p.report.near_home)+' • Ruch: '+status(p.report.moving)));row.append(this.button('Edytuj nazwę i samochód',async()=>{const display_name=prompt('Nazwa użytkownika',p.name);if(display_name===null)return;const car=prompt('Nazwa samochodu (opcjonalnie)',p.car||'');if(car===null)return;await this.call('phone_details',{name:p.id,display_name,car});await this.refresh();}),this.button('Resetuj blokadę indywidualną',async()=>{if(confirm('Zresetować blokadę indywidualną tego telefonu?')){await this.call('reset_lock',{name:p.id});await this.refresh();}}),this.button(p.enabled?'Zablokuj':'Odblokuj',async()=>{await this.call('enable',{name:p.id,enabled:!p.enabled});await this.refresh();}),this.button('Usuń',async()=>{if(confirm('Usunąć telefon i unieważnić jego klucz?')){await this.call('remove',{name:p.id});await this.refresh();}}));this.list.append(row);}return x;}finally{this._busy=false;}}
 }
 if(!customElements.get('smart-gate-panel'))customElements.define('smart-gate-panel',SmartGatePanel);
