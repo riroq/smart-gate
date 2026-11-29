@@ -46,6 +46,17 @@ def evaluate(p, data, elapsed, settings, gate_state, now, timer):
     accurate = accuracy is not None and 0 <= accuracy <= settings["max_accuracy"]
     bt = data.get("bluetooth_connected")
     checks = {"gps_fresh": fresh, "gps_accurate": accurate, "bluetooth": bt is True, "moving": speed is not None and speed >= settings["min_speed"], "near_gate": data.get("near_gate") is True, "gate_closed": gate_state == settings["closed_state"], "unlocked": not blocked, "zones_valid": settings.get("zones_valid", False)}
+    # Parking reset uses known home + Bluetooth independently of fresh GPS.
+    # Opening and reset outside the safety zone still require fresh, accurate GPS.
+    if checks["zones_valid"] and bt is False and data.get("near_home") is True:
+        if timer is None or now-timer[1] > 5:
+            timer = (now, now)
+        next_timer = (timer[0], now)
+        if now-timer[0] >= settings.get("bt_reset_seconds", 120):
+            blocked = False
+            checks["unlocked"] = True
+            return result("Bluetooth rozłączony w domu – reset", checks, next_timer=next_timer)
+        return result("Oczekiwanie na reset Bluetooth w domu", checks, next_timer=next_timer)
     if not checks["zones_valid"] or not fresh or not accurate:
         return result("Niekompletne strefy lub nieaktualny/niedokładny GPS", checks)
     if data.get("near_reset") is False:
@@ -54,18 +65,11 @@ def evaluate(p, data, elapsed, settings, gate_state, now, timer):
         return result("Poza strefą bezpieczeństwa – blokada zresetowana", checks)
     if data.get("near_reset") is not True:
         return result("Brak potwierdzenia strefy bezpieczeństwa", checks)
-    next_timer = None
-    if bt is False and data.get("near_home") is True:
-        # Require uninterrupted fresh evidence; timer is monotonic and never persisted.
-        if timer is None or now-timer[1] > 5:
-            timer = (now, now)
-        next_timer = (timer[0], now)
-        if now-timer[0] >= 120:
-            blocked = False
-            checks["unlocked"] = True
-            return result("Bluetooth rozłączony w domu przez 2 min – reset", checks, next_timer=next_timer)
-        return result("Oczekiwanie na reset Bluetooth w domu", checks, next_timer=next_timer)
     if all(checks.values()):
+        if not settings.get("automation_enabled", True):
+            return result("Automatyka wyłączona", checks)
+        if settings.get("global_blocked", False):
+            return result("Blokada globalna aktywna", checks)
         blocked = True
         return result("Symulacja: brama zostałaby otwarta", checks, event=True)
     return result("Blokada ponownego otwarcia aktywna" if blocked else "Oczekiwanie na spełnienie warunków", checks)
