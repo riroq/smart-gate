@@ -3,21 +3,25 @@ import android.bluetooth.*;
 import android.content.*;
 import android.os.Build;
 import java.util.List;
+import java.util.HashSet;
+import java.util.Set;
+import java.util.Locale;
+import java.util.concurrent.ConcurrentHashMap;
 
 final class CarBluetooth implements AutoCloseable {
-    private final Context context;private final String mac;
+    private final Context context;private final Set<String> macs=new HashSet<>();
     private final BluetoothAdapter adapter;
     private volatile BluetoothProfile a2dp,headset;
-    private volatile Boolean acl;
+    private final ConcurrentHashMap<String,Boolean> acl=new ConcurrentHashMap<>();
     private volatile boolean closed;
     private boolean registered;
     private final BroadcastReceiver receiver=new BroadcastReceiver(){
         @Override public void onReceive(Context c,Intent i){
-            if(BluetoothAdapter.ACTION_STATE_CHANGED.equals(i.getAction())){acl=null;return;}
+            if(BluetoothAdapter.ACTION_STATE_CHANGED.equals(i.getAction())){acl.clear();return;}
             BluetoothDevice d=Build.VERSION.SDK_INT>=33?i.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE,BluetoothDevice.class):i.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE);
-            try{if(d!=null&&mac.equalsIgnoreCase(d.getAddress())){
-                if(BluetoothDevice.ACTION_ACL_CONNECTED.equals(i.getAction()))acl=true;
-                if(BluetoothDevice.ACTION_ACL_DISCONNECTED.equals(i.getAction()))acl=false;
+            try{if(d!=null&&macs.contains(d.getAddress().toUpperCase(Locale.ROOT))){
+                if(BluetoothDevice.ACTION_ACL_CONNECTED.equals(i.getAction()))acl.put(d.getAddress().toUpperCase(Locale.ROOT),true);
+                if(BluetoothDevice.ACTION_ACL_DISCONNECTED.equals(i.getAction()))acl.put(d.getAddress().toUpperCase(Locale.ROOT),false);
             }}catch(SecurityException ignored){}
         }
     };
@@ -30,7 +34,7 @@ final class CarBluetooth implements AutoCloseable {
         public void onServiceDisconnected(int p){if(p==BluetoothProfile.A2DP)a2dp=null;if(p==BluetoothProfile.HEADSET)headset=null;}
     };
     CarBluetooth(Context c,String selected){
-        context=c;mac=selected;BluetoothManager m=c.getSystemService(BluetoothManager.class);adapter=m==null?null:m.getAdapter();
+        context=c;for(String address:selected.split(","))if(address.matches("(?i)[0-9a-f]{2}(:[0-9a-f]{2}){5}"))macs.add(address.toUpperCase(Locale.ROOT));BluetoothManager m=c.getSystemService(BluetoothManager.class);adapter=m==null?null:m.getAdapter();
         if(adapter==null)return;
         IntentFilter f=new IntentFilter(BluetoothDevice.ACTION_ACL_CONNECTED);f.addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED);f.addAction(BluetoothAdapter.ACTION_STATE_CHANGED);
         if(Build.VERSION.SDK_INT>=33)c.registerReceiver(receiver,f,Context.RECEIVER_EXPORTED);else c.registerReceiver(receiver,f);registered=true;
@@ -49,7 +53,7 @@ final class CarBluetooth implements AutoCloseable {
             if(!adapter.isEnabled())return false;
             Boolean a=profile(a2dp),h=profile(headset);
             if(Boolean.TRUE.equals(a)||Boolean.TRUE.equals(h))return true;
-            if(acl!=null)return acl;
+            if(acl.containsValue(Boolean.TRUE))return true;
             return Boolean.FALSE.equals(a)&&Boolean.FALSE.equals(h)?Boolean.FALSE:null;
         }catch(SecurityException e){return null;}
     }
@@ -57,6 +61,6 @@ final class CarBluetooth implements AutoCloseable {
         closed=true;
         if(registered){try{context.unregisterReceiver(receiver);}catch(Exception ignored){}registered=false;}
         if(adapter!=null){try{if(a2dp!=null)adapter.closeProfileProxy(BluetoothProfile.A2DP,a2dp);if(headset!=null)adapter.closeProfileProxy(BluetoothProfile.HEADSET,headset);}catch(Exception ignored){}}
-        a2dp=null;headset=null;acl=null;
+        a2dp=null;headset=null;acl.clear();
     }
 }

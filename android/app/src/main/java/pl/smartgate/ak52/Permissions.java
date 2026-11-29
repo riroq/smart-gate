@@ -15,5 +15,6 @@ final class Permissions {
         return list.toArray(new String[0]);
     }
     static boolean ready(Context c){return missing(c).length==0;}
+    static boolean background(Context c){return Build.VERSION.SDK_INT<29||granted(c,Manifest.permission.ACCESS_BACKGROUND_LOCATION);}
     private Permissions(){}
 }

@@ -24,12 +24,17 @@ public final class TrackingService extends Service implements LocationListener {
     private long sequence;
     private long nextPairCheck=0;
     private volatile boolean terminal;
+    private long requestedGpsMs=-1;
+    private Options options;
+    private boolean locationActive;
     private final Handler main=new Handler(Looper.getMainLooper());
 
     @Override public IBinder onBind(Intent intent){return null;}
     @Override public int onStartCommand(Intent intent,int flags,int startId){
-        if(intent!=null&&STOP.equals(intent.getAction())){finish("Udostępnianie zatrzymane przez użytkownika");return START_NOT_STICKY;}
-        if(active)return START_NOT_STICKY;
+        options=new Options(this);
+        if(intent!=null&&STOP.equals(intent.getAction())){options.disable();finish("Udostępnianie zatrzymane przez użytkownika");return START_NOT_STICKY;}
+        if(active)return START_STICKY;
+        if(!options.wanted()){stopSelf();return START_NOT_STICKY;}
         if(!Permissions.ready(this)){finish("Brak wymaganych uprawnień");return START_NOT_STICKY;}
         try{
             NotificationManager nm=getSystemService(NotificationManager.class);
@@ -38,19 +43,14 @@ public final class TrackingService extends Service implements LocationListener {
             if(Build.VERSION.SDK_INT>=29)startForeground(NOTIFICATION,n,ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION|ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE);
             else startForeground(NOTIFICATION,n);
             Vault v=new Vault(this);credentials=v.load();String mac=v.car();
-            if(credentials==null||!mac.matches("(?i)[0-9a-f]{2}(:[0-9a-f]{2}){5}")){finish("Najpierw sparuj telefon i wybierz samochód");return START_NOT_STICKY;}
+            if(credentials==null||!mac.matches("(?i)[0-9a-f]{2}(:[0-9a-f]{2}){5}(,[0-9a-f]{2}(:[0-9a-f]{2}){5})*")){finish("Najpierw sparuj telefon i wybierz samochód");return START_NOT_STICKY;}
             active=true;running=true;terminal=false;nextPairCheck=0;status="Oczekiwanie na GPS i Bluetooth";
             locations=getSystemService(LocationManager.class);
             if(locations==null)throw new IllegalStateException("No location manager");
             bluetooth=new CarBluetooth(this,mac);
-            boolean provider=false;
-            for(String p:new String[]{LocationManager.GPS_PROVIDER,LocationManager.NETWORK_PROVIDER}){
-                try{if(locations.getAllProviders().contains(p)){locations.requestLocationUpdates(p,1000L,0f,this,Looper.getMainLooper());provider=true;}}catch(IllegalArgumentException ignored){}
-            }
-            if(!provider){finish("Brak obsługi lokalizacji");return START_NOT_STICKY;}
             executor=Executors.newSingleThreadScheduledExecutor();schedule(0);
-        }catch(Exception e){finish("Nie można uruchomić usługi. Sprawdź lokalizację i uprawnienia.");}
-        return START_NOT_STICKY;
+        }catch(Exception e){finish("Nie można uruchomić usługi. Sprawdź lokalizację i uprawnienia.");return START_NOT_STICKY;}
+        return START_STICKY;
     }
     private Notification notification(String message){
         int flags=PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT;
@@ -63,13 +63,27 @@ public final class TrackingService extends Service implements LocationListener {
     }
     private void publish(String message){
         if(!active||message.equals(status))return;
-        status=message;main.post(()->{if(active)try{getSystemService(NotificationManager.class).notify(NOTIFICATION,notification(message));}catch(Exception ignored){}});
+        status=message;Diagnostics.add(message.startsWith("Raport OK")?"Raport potwierdzony":message);main.post(()->{if(active)try{getSystemService(NotificationManager.class).notify(NOTIFICATION,notification(message));}catch(Exception ignored){}});
     }
     private void finish(String message){
         terminal=true;active=false;status=message;stopSelf();
     }
     private void schedule(long seconds){
         if(active&&executor!=null&&!executor.isShutdown())try{executor.schedule(this::cycle,seconds,TimeUnit.SECONDS);}catch(RejectedExecutionException ignored){}
+    }
+    private void gpsRate(long ms){
+        if(requestedGpsMs==ms)return;
+        requestedGpsMs=ms;
+        main.post(()->{
+            if(!active||locations==null)return;
+            try{
+                locations.removeUpdates(this);locationActive=false;gps=null;network=null;
+                if(ms<=0)return;
+                for(String p:new String[]{LocationManager.GPS_PROVIDER,LocationManager.NETWORK_PROVIDER}){
+                    if(locations.getAllProviders().contains(p)){locations.requestLocationUpdates(p,ms,0f,this,Looper.getMainLooper());locationActive=true;}
+                }
+            }catch(Exception e){requestedGpsMs=-1;publish("Nie można odczytać lokalizacji");}
+        });
     }
     private long ageMillis(Location l){
         if(l==null)return Long.MAX_VALUE;
@@ -90,15 +104,17 @@ public final class TrackingService extends Service implements LocationListener {
         long delay=5;
         try{
             if(!active)return;
+            if(!options.wanted()){finish("Udostępnianie wyłączone");return;}
             if(!Permissions.ready(this)){finish("Cofnięto uprawnienia. Udostępnianie zatrzymane.");return;}
             long now=SystemClock.elapsedRealtime();
             if(now>=nextPairCheck){
                 nextPairCheck=now+10000;
-                PairState.State state=PairState.check(new Vault(this),credentials);
+                PairState.State state=PairState.check(this,new Vault(this),credentials);
                 if(!active)return;
-                if(state==PairState.State.INVALID||state==PairState.State.BLOCKED||state==PairState.State.UPDATE_REQUIRED){finish(PairState.label(state)+". Udostępnianie zatrzymane.");return;}
-                if(state!=PairState.State.ACTIVE){config=null;nextPairCheck=0;publish(PairState.label(state));return;}
+                if(state==PairState.State.INVALID){options.forget();finish(PairState.label(state));return;}
+                if(state!=PairState.State.ACTIVE){gpsRate(0);config=null;publish(PairState.label(state));delay=5;return;}
             }
+            if(PairState.state!=PairState.State.ACTIVE){delay=5;return;}
             if(config==null){
                 Api.Reply r=Api.post(credentials.base,"config",credentials,null);
                 if(!active)return;
@@ -107,15 +123,24 @@ public final class TrackingService extends Service implements LocationListener {
                 config=new Api.Config(r.json);sequence=0;
             }
             delay=config.interval;
-            if(!config.ready()){publish("Administrator musi skonfigurować wszystkie trzy strefy");config=null;delay=5;return;}
+            if(!config.ready()){gpsRate(0);publish("Administrator musi skonfigurować wszystkie trzy strefy");config=null;delay=5;return;}
             if(!(Build.VERSION.SDK_INT>=28?locations.isLocationEnabled():(locations.isProviderEnabled(LocationManager.GPS_PROVIDER)||locations.isProviderEnabled(LocationManager.NETWORK_PROVIDER)))){publish("Włącz lokalizację w telefonie");return;}
-            Location l=latest();
             Boolean bt=bluetooth.connected();
+            PairState.localBt=bt==null?"Nieznany":bt?"Połączony":"Rozłączony";
+            Location l=latest();
+            double distance=l==null?Double.NaN:Geo.distance(l.getLatitude(),l.getLongitude(),config.zones[0][0],config.zones[0][1]);
+            long relaxed=Math.max(1000,Math.min(10000,(long)(config.maxAge*1000/3)));
+            long rate=Boolean.TRUE.equals(bt)?(Double.isFinite(distance)&&distance>Math.max(250,config.zones[1][2]+100)?Math.min(5000,relaxed):1000):relaxed;
+            gpsRate(rate);
+            PairState.localDistance=Double.isFinite(distance)?Math.round(distance)+" m":"—";
+            PairState.localGps=l==null?"Brak świeżego GPS":Math.round(l.getAccuracy())+" m";
             if(l==null){publish("Oczekiwanie na świeżą lokalizację GPS");return;}
             if(bt==null){publish("Oczekiwanie na stan połączenia samochodu");return;}
             double speed=l.hasSpeed()?l.getSpeed()*3.6:Double.NaN;
             if(!Double.isFinite(speed)||speed<0||speed>500)speed=Double.NaN;
             double lat=l.getLatitude(),lon=l.getLongitude();
+            PairState.localSpeed=Double.isFinite(speed)?String.format(java.util.Locale.ROOT,"%.1f km/h",speed):"—";
+            PairState.localZones="Brama: "+(config.near(0,lat,lon)?"tak":"nie")+" • reset: "+(config.near(1,lat,lon)?"tak":"nie")+" • dom: "+(config.near(2,lat,lon)?"tak":"nie");
             JSONObject data=new JSONObject()
                 .put("bluetooth_connected",bt.booleanValue())
                 .put("near_gate",config.near(0,lat,lon))
@@ -133,7 +158,7 @@ public final class TrackingService extends Service implements LocationListener {
             if(r.ok()){
                 Api.Config next=new Api.Config(r.json);
                 if(!next.session.equals(config.session)){config=null;delay=2;return;}
-                config=next;delay=config.interval;
+                config=next;delay=config.interval;PairState.lastReport=System.currentTimeMillis();
                 String gate=switch(config.gateStatus){case "closed"->"zamknięta";case "open"->"otwarta";case "opening"->"otwiera się";case "closing"->"zamyka się";default->"nieznana";};
                 publish("Raport OK • BT "+(bt?"połączony":"rozłączony")+" • GPS "+Math.round(l.getAccuracy())+" m • Brama "+gate);
             }else if(r.status==403){checkDenied();}
@@ -148,8 +173,9 @@ public final class TrackingService extends Service implements LocationListener {
         finally{schedule(delay);}
     }
     private void checkDenied(){
-        PairState.State s=PairState.check(new Vault(this),credentials);
-        if(s==PairState.State.INVALID||s==PairState.State.BLOCKED||s==PairState.State.UPDATE_REQUIRED){finish(PairState.label(s)+". Udostępnianie zatrzymane.");}
+        PairState.State s=PairState.check(this,new Vault(this),credentials);
+        if(s==PairState.State.INVALID){options.forget();finish(PairState.label(s));}
+        else if(s!=PairState.State.ACTIVE){gpsRate(0);config=null;nextPairCheck=0;publish(PairState.label(s));}
         else{config=null;nextPairCheck=0;publish("Dostęp niepotwierdzony — synchronizacja");}
     }
     @Override public void onLocationChanged(Location l){
@@ -168,9 +194,9 @@ public final class TrackingService extends Service implements LocationListener {
         if(executor!=null)executor.shutdownNow();
         if(locations!=null)try{locations.removeUpdates(this);}catch(Exception ignored){}
         if(bluetooth!=null)bluetooth.close();
-        gps=null;network=null;config=null;credentials=null;
+        gps=null;network=null;config=null;credentials=null;PairState.localGps=PairState.localBt=PairState.localDistance=PairState.localSpeed=PairState.localZones="—";
         main.removeCallbacksAndMessages(null);stopForeground(STOP_FOREGROUND_REMOVE);
         if(!terminal)status="Udostępnianie zatrzymane";
-        super.onDestroy();
+        GateWidget.refresh(this);super.onDestroy();
     }
 }
