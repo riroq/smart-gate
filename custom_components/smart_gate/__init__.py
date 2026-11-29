@@ -24,7 +24,7 @@ from datetime import timedelta
 from .protocol import digest, new_secret, valid_base, validate_report, pairing_status, mobile_status_payload
 from .pairing import DURATIONS, PairLimiter, issue, consume, revoke, normalize_code, reveal, prune, replace_code
 from .security import InviteVault, ReportSession, revision
-from .logic import number, in_zone, bluetooth_connected, evaluate
+from .logic import number, in_zone, bluetooth_connected, evaluate, lock_reset_remaining
 from .gate import DEFAULTS, PAIRS, GateState, position, valid_mapping, new_guard, guard_step, prune_history
 from .companion import discover, validate_selection
 from datetime import datetime, timezone
@@ -395,11 +395,12 @@ class StatusView(HomeAssistantView):
                 m.phones[i], m.settings, m.gate_state.state, bool(m.guard),
                 m.diagnostics.get(i), m.fresh(i), time.time())
             payload["zones_configured"] = all(m.geofence(k) is not None for k in ("zone", "zone_reset", "zone_home")) and m.settings["zone"] != m.settings["zone_reset"]
-            timer = m.disconnect_timers.get(i)
-            mono = time.monotonic()
-            if payload["locked"] and payload["report_fresh"] and payload["zones_configured"] and timer and 0 <= mono - timer[1] <= 5:
-                import math
-                payload["lock_reset_remaining_s"] = max(0, math.ceil(m.settings["bt_reset_seconds"] - (mono - timer[0])))
+            remaining = lock_reset_remaining(
+                payload["locked"], payload["report_fresh"], payload["zones_configured"],
+                m.reports.get(i, {}).get("data"), m.disconnect_timers.get(i),
+                time.monotonic(), m.settings.get("bt_reset_seconds", 120))
+            if remaining is not None:
+                payload["lock_reset_remaining_s"] = remaining
             return api_response(payload)
 
 

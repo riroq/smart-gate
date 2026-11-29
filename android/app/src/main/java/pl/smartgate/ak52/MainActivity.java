@@ -258,7 +258,8 @@ public final class MainActivity extends Activity {
         if(recent&&snap.has("zones_configured"))setupStep(summary,missing,actions,snap.optBoolean("zones_configured"),"Trzy poprawne strefy w HA",()->new AlertDialog.Builder(this).setMessage("Administrator musi skonfigurować strefy bramy, bezpieczeństwa i domu w integracji HA.").setPositiveButton("OK",null).show());
         setupIssues=missing.toArray(new String[0]);setupActions=actions.toArray(new Runnable[0]);
         boolean advice=!exempt||!options.get("boot",false)||isXiaomi();
-        setupText.setText(summary.toString().trim());
+        int total=summary.toString().split("\n").length;
+        setupText.setText((total-missing.size())+" z "+total+" wymagań spełnionych\n\n"+summary.toString().trim());
         setupAdvice.setText((!exempt?"Zalecenie: ustaw baterię na Bez ograniczeń.\n":"")+(!options.get("boot",false)?"Zalecenie: włącz uruchamianie po restarcie.\n":"")+(isXiaomi()?"HyperOS: sprawdź ręcznie autostart w tle.\n":"")+(recent&&!snap.has("zones_configured")?"Starsza integracja: strefy zostaną sprawdzone przez usługę po uruchomieniu.":""));
         setupAdvice.setVisibility(advice||recent&&!snap.has("zones_configured")?View.VISIBLE:View.GONE);
         nextSetup.setText(missing.isEmpty()?"Zalecane ustawienia telefonu":"Uzupełnij: "+missing.get(0));
@@ -292,7 +293,8 @@ public final class MainActivity extends Activity {
     private void startTracking(){
         render();
         if(setupIssues.length>0){
-            new AlertDialog.Builder(this).setTitle("Nie można uruchomić automatyki").setItems(setupIssues,(d,i)->{if(i<setupActions.length)setupActions[i].run();}).setNegativeButton("Anuluj",null).show();return;
+            final String[] labels=setupIssues.clone();final Runnable[] actions=setupActions.clone();
+            new AlertDialog.Builder(this).setTitle("Nie można uruchomić automatyki").setItems(labels,(d,i)->{if(i<actions.length)actions[i].run();}).setNegativeButton("Anuluj",null).show();return;
         }
         if(checking){Toast.makeText(this,"Trwa sprawdzanie dostępu do HA. Spróbuj za chwilę.",Toast.LENGTH_SHORT).show();return;}
         startError="";options.enable();launchService();

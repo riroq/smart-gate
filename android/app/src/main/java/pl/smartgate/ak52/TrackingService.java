@@ -80,7 +80,7 @@ public final class TrackingService extends Service implements LocationListener {
             if(!active||locations==null)return;
             try{
                 locations.removeUpdates(this);locationActive=false;
-                if(ms<=0){gps=null;network=null;PairState.localGps=PairState.localDistance=PairState.localSpeed=PairState.localZones="—";return;}
+                if(ms<=0){gps=null;network=null;PairState.clearTelemetry();return;}
                 for(String p:new String[]{LocationManager.GPS_PROVIDER,LocationManager.NETWORK_PROVIDER}){
                     if(locations.getAllProviders().contains(p)){locations.requestLocationUpdates(p,ms,0f,this,Looper.getMainLooper());locationActive=true;}
                 }
@@ -128,7 +128,7 @@ public final class TrackingService extends Service implements LocationListener {
             delay=config.interval;
             if(!config.ready()){gpsRate(0);publish("Administrator musi skonfigurować wszystkie trzy strefy");config=null;delay=5;return;}
             if(!(Build.VERSION.SDK_INT>=28?locations.isLocationEnabled():(locations.isProviderEnabled(LocationManager.GPS_PROVIDER)||locations.isProviderEnabled(LocationManager.NETWORK_PROVIDER)))){gpsRate(0);PairState.clearTelemetry();publish("Włącz lokalizację w telefonie");return;}
-            if(!Permissions.bluetoothOn(this)){PairState.clearTelemetry();publish("Włącz Bluetooth w telefonie");return;}
+            if(!Permissions.bluetoothOn(this)){gpsRate(0);PairState.clearTelemetry();publish("Włącz Bluetooth w telefonie");return;}
             String chosen=new Vault(this).car();
             if(!chosen.equals(selectedMacs)){
                 if(chosen.isEmpty()){finish("Nie wybrano samochodu");return;}
