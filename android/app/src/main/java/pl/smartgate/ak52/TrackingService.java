@@ -22,6 +22,7 @@ public final class TrackingService extends Service implements LocationListener {
     private Vault.Credentials credentials;
     private Api.Config config;
     private long sequence;
+    private long nextPairCheck=0;
     private volatile boolean terminal;
     private final Handler main=new Handler(Looper.getMainLooper());
 
@@ -38,7 +39,7 @@ public final class TrackingService extends Service implements LocationListener {
             else startForeground(NOTIFICATION,n);
             Vault v=new Vault(this);credentials=v.load();String mac=v.car();
             if(credentials==null||!mac.matches("(?i)[0-9a-f]{2}(:[0-9a-f]{2}){5}")){finish("Najpierw sparuj telefon i wybierz samochód");return START_NOT_STICKY;}
-            active=true;running=true;terminal=false;status="Oczekiwanie na GPS i Bluetooth";
+            active=true;running=true;terminal=false;nextPairCheck=0;status="Oczekiwanie na GPS i Bluetooth";
             locations=getSystemService(LocationManager.class);
             if(locations==null)throw new IllegalStateException("No location manager");
             bluetooth=new CarBluetooth(this,mac);
@@ -90,10 +91,18 @@ public final class TrackingService extends Service implements LocationListener {
         try{
             if(!active)return;
             if(!Permissions.ready(this)){finish("Cofnięto uprawnienia. Udostępnianie zatrzymane.");return;}
+            long now=SystemClock.elapsedRealtime();
+            if(now>=nextPairCheck){
+                nextPairCheck=now+10000;
+                PairState.State state=PairState.check(new Vault(this),credentials);
+                if(!active)return;
+                if(state==PairState.State.INVALID||state==PairState.State.BLOCKED||state==PairState.State.UPDATE_REQUIRED){finish(PairState.label(state)+". Udostępnianie zatrzymane.");return;}
+                if(state!=PairState.State.ACTIVE){config=null;nextPairCheck=0;publish(PairState.label(state));return;}
+            }
             if(config==null){
                 Api.Reply r=Api.post(credentials.base,"config",credentials,null);
                 if(!active)return;
-                if(r.status==403){finish("Serwer odmówił dostępu. Skontaktuj się z administratorem.");return;}
+                if(r.status==403){checkDenied();return;}
                 if(!r.ok()){publish("Brak konfiguracji z serwera (HTTP "+r.status+")");return;}
                 config=new Api.Config(r.json);sequence=0;
             }
@@ -127,7 +136,7 @@ public final class TrackingService extends Service implements LocationListener {
                 config=next;delay=config.interval;
                 String gate=switch(config.gateStatus){case "closed"->"zamknięta";case "open"->"otwarta";case "opening"->"otwiera się";case "closing"->"zamyka się";default->"nieznana";};
                 publish("Raport OK • BT "+(bt?"połączony":"rozłączony")+" • GPS "+Math.round(l.getAccuracy())+" m • Brama "+gate);
-            }else if(r.status==403){finish("Serwer odmówił dostępu. Udostępnianie zatrzymane.");}
+            }else if(r.status==403){checkDenied();}
             else if(r.status==409){
                 if("config_changed".equals(r.error())){Api.Config next=new Api.Config(r.json);if(next.session.equals(config.session))config=next;else config=null;}
                 else if(!"replay".equals(r.error()))config=null;
@@ -137,6 +146,11 @@ public final class TrackingService extends Service implements LocationListener {
             else{publish("Brak potwierdzenia raportu (HTTP "+r.status+")");delay=5;}
         }catch(Exception e){publish("Brak bezpiecznego połączenia lub danych. Ponawianie…");config=null;delay=5;}
         finally{schedule(delay);}
+    }
+    private void checkDenied(){
+        PairState.State s=PairState.check(new Vault(this),credentials);
+        if(s==PairState.State.INVALID||s==PairState.State.BLOCKED||s==PairState.State.UPDATE_REQUIRED){finish(PairState.label(s)+". Udostępnianie zatrzymane.");}
+        else{config=null;nextPairCheck=0;publish("Dostęp niepotwierdzony — synchronizacja");}
     }
     @Override public void onLocationChanged(Location l){
         if(!active)return;

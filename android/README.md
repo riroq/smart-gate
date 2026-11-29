@@ -1,4 +1,4 @@
-# Smart Gate AK 52 Android 0.1.1 — wersja testowa
+# Smart Gate AK 52 Android 0.1.2 — wersja testowa
 
 Aplikacja Android (8.0+, Java, SDK 35), niezależna od HA Companion. Współpracuje z protokołem 2 integracji Smart Gate 0.5.4; nie ma dostępu do konta HA i nie wysyła poleceń otwarcia.
 
@@ -28,3 +28,7 @@ GPS i strefy liczone lokalnie. Serwer otrzymuje wyłącznie przynależność do 
 ## 0.1.1
 
 Skaner QR używa CameraX i lokalnego dekodera ZXing. Uprawnienie CAMERA jest żądane po naciśnięciu skanera; brak dostępu lub błąd inicjalizacji umożliwia ręczne parowanie. Kompilacja nie zastępuje testu na urządzeniu.
+
+## 0.1.2
+
+Wymaga integracji 0.5.5. Sprawdzenie parowania przez /status podczas otwartej aplikacji lub uruchomionej usługi co około 10 sekund, niezależnie od GPS i Bluetooth. Potwierdzone unieważnienie usuwa klucz lokalny; blokada zachowuje klucz, ale zatrzymuje usługę. Po odblokowaniu uruchom udostępnianie ręcznie. Brak sieci i błędy pośrednika nie kasują parowania. Gdy aplikacja i usługa są zamknięte, stan jest sprawdzany po ponownym otwarciu.

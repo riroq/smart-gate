@@ -31,8 +31,9 @@ public final class MainActivity extends Activity {
     private Button pairButton,scanButton,startButton,stopButton,forgetButton,refreshCars,permissionButton,batteryButton;
     private CheckBox consent;
     private final ArrayList<Car> carList=new ArrayList<>();
-    private boolean pairing,starting;
-    private final Runnable ticker=new Runnable(){public void run(){renderStatus();handler.postDelayed(this,1000);}};
+    private boolean pairing,starting,checking,resumed;
+    private long nextStatusCheck=0;
+    private final Runnable ticker=new Runnable(){public void run(){renderStatus();pollPairing(false);handler.postDelayed(this,1000);}};
     private static final class Car{
         final String name,mac;Car(String n,String m){name=n;mac=m;}
         public String toString(){return name+" — "+mac;}
@@ -44,7 +45,7 @@ public final class MainActivity extends Activity {
         ImageView logo=new ImageView(this);logo.setImageResource(R.drawable.smart_gate);logo.setContentDescription("Smart Gate AK 52");logo.setScaleType(ImageView.ScaleType.FIT_CENTER);
         LinearLayout.LayoutParams logoParams=new LinearLayout.LayoutParams(dp(136),dp(136));logoParams.gravity=Gravity.CENTER_HORIZONTAL;body.addView(logo,logoParams);
         TextView heading=text("Smart Gate",30,INK,true);heading.setGravity(Gravity.CENTER);body.addView(heading);
-        TextView address=text("Armii Krajowej 52 • 0.1.1 TEST",14,CYAN,false);address.setGravity(Gravity.CENTER);body.addView(address);
+        TextView address=text("Armii Krajowej 52 • 0.1.2 TEST",14,CYAN,false);address.setGravity(Gravity.CENTER);body.addView(address);
         addNote(body,"Aplikacja testowa. Nie wysyła poleceń fizycznego otwierania bramy.");
         pairCard=card("Parowanie z serwerem");
         connection=text("",16,INK,true);pairCard.addView(connection);
@@ -93,8 +94,8 @@ public final class MainActivity extends Activity {
     private EditText input(String hint,int type){EditText e=new EditText(this);e.setTextColor(INK);e.setHintTextColor(MUTED);e.setHint(hint);e.setInputType(type);e.setSingleLine(true);e.setSaveEnabled(false);return e;}
     private Button button(String title,Runnable action){Button b=new Button(this);b.setText(title);b.setTextColor(INK);b.setAllCaps(false);b.setOnClickListener(v->action.run());return b;}
     private void openAppSettings(){startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+getPackageName())));}
-    @Override protected void onResume(){super.onResume();if(vault!=null){loadCars();renderStatus();}handler.removeCallbacks(ticker);handler.post(ticker);}
-    @Override protected void onPause(){handler.removeCallbacks(ticker);super.onPause();}
+    @Override protected void onResume(){super.onResume();resumed=true;if(vault!=null){loadCars();renderStatus();pollPairing(true);}handler.removeCallbacks(ticker);handler.post(ticker);}
+    @Override protected void onPause(){resumed=false;handler.removeCallbacks(ticker);super.onPause();}
     @Override protected void onDestroy(){handler.removeCallbacksAndMessages(null);io.shutdown();super.onDestroy();}
     private void requestMissing(){String[] missing=Permissions.missing(this);if(missing.length>0)requestPermissions(missing,PERMS);else loadCars();}
     @Override public void onRequestPermissionsResult(int r,String[] p,int[] g){super.onRequestPermissionsResult(r,p,g);if(r==PERMS){loadCars();renderStatus();}else if(r==CAMERA_PERMISSION){if(Permissions.granted(this,Manifest.permission.CAMERA))scanQr();else pairStatus.setText("Brak zgody na aparat. Nadaj ją w ustawieniach aplikacji lub wpisz kod ręcznie.");}}
@@ -119,16 +120,28 @@ public final class MainActivity extends Activity {
         if(startButton==null)return;
         boolean paired=vault.has(),active=TrackingService.running;
         if(active)starting=false;
-        connection.setText(paired?"Telefon sparowany":"Brak parowania");
+        connection.setText(paired?PairState.label(PairState.state):"Brak parowania");
+        if(!paired&&!PairState.invalidNotice.isEmpty()){pairStatus.setText(PairState.invalidNotice);if(consent.isChecked())consent.setChecked(false);}
         server.setVisibility(paired?View.GONE:View.VISIBLE);code.setVisibility(paired?View.GONE:View.VISIBLE);pairButton.setVisibility(paired?View.GONE:View.VISIBLE);scanButton.setVisibility(paired?View.GONE:View.VISIBLE);forgetButton.setVisibility(paired?View.VISIBLE:View.GONE);
-        pairButton.setEnabled(!pairing&&!active&&!starting);scanButton.setEnabled(!pairing&&!active&&!starting);forgetButton.setEnabled(!pairing&&!active&&!starting);
+        pairButton.setEnabled(!pairing&&!active&&!starting);scanButton.setEnabled(!pairing&&!active&&!starting);forgetButton.setEnabled(!pairing&&!active&&!starting&&!checking);
         boolean ready=Permissions.ready(this);permissionStatus.setText(ready?"Uprawnienia: przyznane":"Wymagane: dokładna lokalizacja, Bluetooth i powiadomienia (Android 13+)");
         permissionButton.setEnabled(!ready&&!active&&!starting);refreshCars.setEnabled(!active&&!starting);cars.setEnabled(!active&&!starting);
         PowerManager pm=getSystemService(PowerManager.class);boolean exempt=pm!=null&&pm.isIgnoringBatteryOptimizations(getPackageName());batteryStatus.setText(exempt?"Optymalizacja baterii: wyłączona":"Zalecane: wyłącz optymalizację baterii Smart Gate, jeśli telefon ogranicza działanie w tle.");
         Object s=cars.getSelectedItem();boolean car=s instanceof Car&&!((Car)s).mac.isEmpty();
         trackingStatus.setText(starting?"Uruchamianie…":TrackingService.status);
         consent.setEnabled(!active&&!starting);
-        startButton.setEnabled(paired&&ready&&car&&consent.isChecked()&&!active&&!starting&&!pairing);stopButton.setEnabled(active||starting);
+        startButton.setEnabled(paired&&PairState.state==PairState.State.ACTIVE&&!checking&&ready&&car&&consent.isChecked()&&!active&&!starting&&!pairing);stopButton.setEnabled(active||starting);
+    }
+    private void pollPairing(boolean immediate){
+        if(!resumed||!vault.has()||pairing||checking||starting||TrackingService.running)return;
+        long now=SystemClock.elapsedRealtime();
+        if(!immediate&&now<nextStatusCheck)return;
+        checking=true;nextStatusCheck=now+10000;
+        io.execute(()->{
+            try{Vault.Credentials c=vault.load();if(c!=null)PairState.check(vault,c);}
+            catch(Exception e){PairState.state=PairState.State.OFFLINE;}
+            runOnUiThread(()->{if(isDestroyed())return;checking=false;renderStatus();});
+        });
     }
     private void pair(){
         if(vault.has()||pairing||TrackingService.running)return;
@@ -144,6 +157,7 @@ public final class MainActivity extends Activity {
                 if(r.ok()){
                     new Api.Config(r.json);
                     vault.save(new Vault.Credentials(root,r.json.getString("id"),r.json.getString("token")));
+                    PairState.paired();
                     message="Sparowano telefon. Wybierz samochód i uruchom tryb testowy.";
                 }else if(r.status==403||r.status==400)message="Kod nieprawidłowy, wykorzystany lub wygasł. Poproś o nowy kod.";
                 else if(r.status==429)message="Za dużo prób. Odczekaj minutę.";
@@ -177,12 +191,12 @@ public final class MainActivity extends Activity {
     private void forget(){
         if(TrackingService.running||starting||pairing)return;
         new AlertDialog.Builder(this).setTitle("Usunąć parowanie?").setMessage("Usunie dane z tego telefonu. Administrator musi osobno usunąć stary telefon z panelu Smart Gate, aby unieważnić jego dostęp.").setNegativeButton("Anuluj",null).setPositiveButton("Usuń",(d,w)->{
-            try{vault.clear();server.setText("");code.setText("");pairStatus.setText("Parowanie usunięte z telefonu.");consent.setChecked(false);loadCars();renderStatus();}
+            try{vault.clear();PairState.reset();server.setText("");code.setText("");pairStatus.setText("Parowanie usunięte z telefonu.");consent.setChecked(false);loadCars();renderStatus();}
             catch(Exception e){pairStatus.setText("Nie udało się usunąć danych.");}
         }).show();
     }
     private void startTracking(){
-        if(!Permissions.ready(this)||!vault.has()||!consent.isChecked()||starting||TrackingService.running)return;
+        if(!Permissions.ready(this)||!vault.has()||PairState.state!=PairState.State.ACTIVE||checking||!consent.isChecked()||starting||TrackingService.running)return;
         Object s=cars.getSelectedItem();if(!(s instanceof Car)||((Car)s).mac.isEmpty())return;
         try{vault.car(((Car)s).mac);starting=true;startForegroundService(new Intent(this,TrackingService.class));renderStatus();
             handler.postDelayed(()->{starting=false;renderStatus();},5000);
