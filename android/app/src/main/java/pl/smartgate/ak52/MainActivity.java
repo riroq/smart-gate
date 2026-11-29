@@ -13,8 +13,6 @@ import android.os.*;
 import android.provider.Settings;
 import android.view.*;
 import android.widget.*;
-import com.google.zxing.integration.android.IntentIntegrator;
-import com.google.zxing.integration.android.IntentResult;
 import org.json.JSONObject;
 import java.util.*;
 import java.util.concurrent.ExecutorService;
@@ -22,7 +20,7 @@ import java.util.concurrent.Executors;
 
 public final class MainActivity extends Activity {
     private static final int BG=0xff071723,CARD=0xff102633,INK=0xffeff8fb,MUTED=0xffa2c1cc,CYAN=0xff00d9ef;
-    private static final int PERMS=52;
+    private static final int PERMS=52, CAMERA_PERMISSION=53, SCAN_QR=54;
     private final Handler handler=new Handler(Looper.getMainLooper());
     private final ExecutorService io=Executors.newSingleThreadExecutor();
     private Vault vault;
@@ -46,7 +44,7 @@ public final class MainActivity extends Activity {
         ImageView logo=new ImageView(this);logo.setImageResource(R.drawable.smart_gate);logo.setContentDescription("Smart Gate AK 52");logo.setScaleType(ImageView.ScaleType.FIT_CENTER);
         LinearLayout.LayoutParams logoParams=new LinearLayout.LayoutParams(dp(136),dp(136));logoParams.gravity=Gravity.CENTER_HORIZONTAL;body.addView(logo,logoParams);
         TextView heading=text("Smart Gate",30,INK,true);heading.setGravity(Gravity.CENTER);body.addView(heading);
-        TextView address=text("Armii Krajowej 52 • 0.1.0 TEST",14,CYAN,false);address.setGravity(Gravity.CENTER);body.addView(address);
+        TextView address=text("Armii Krajowej 52 • 0.1.1 TEST",14,CYAN,false);address.setGravity(Gravity.CENTER);body.addView(address);
         addNote(body,"Aplikacja testowa. Nie wysyła poleceń fizycznego otwierania bramy.");
         pairCard=card("Parowanie z serwerem");
         connection=text("",16,INK,true);pairCard.addView(connection);
@@ -54,10 +52,7 @@ public final class MainActivity extends Activity {
         code=input("Kod parowania (12 cyfr)",android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
         pairCard.addView(server);pairCard.addView(code);
         pairButton=button("Sparuj telefon",()->pair());pairCard.addView(pairButton);
-        scanButton=button("Skanuj kod QR",()->{
-            if(vault.has()||pairing)return;
-            new IntentIntegrator(this).setDesiredBarcodeFormats(Collections.singletonList("QR_CODE")).setPrompt("Zeskanuj kod Smart Gate").setBeepEnabled(false).setOrientationLocked(false).initiateScan();
-        });pairCard.addView(scanButton);
+        scanButton=button("Skanuj kod QR",this::scanQr);pairCard.addView(scanButton);
         pairStatus=text("",14,MUTED,false);pairCard.addView(pairStatus);
         forgetButton=button("Usuń parowanie z telefonu",this::forget);pairCard.addView(forgetButton);
 
@@ -102,7 +97,7 @@ public final class MainActivity extends Activity {
     @Override protected void onPause(){handler.removeCallbacks(ticker);super.onPause();}
     @Override protected void onDestroy(){handler.removeCallbacksAndMessages(null);io.shutdown();super.onDestroy();}
     private void requestMissing(){String[] missing=Permissions.missing(this);if(missing.length>0)requestPermissions(missing,PERMS);else loadCars();}
-    @Override public void onRequestPermissionsResult(int r,String[] p,int[] g){super.onRequestPermissionsResult(r,p,g);if(r==PERMS){loadCars();renderStatus();}}
+    @Override public void onRequestPermissionsResult(int r,String[] p,int[] g){super.onRequestPermissionsResult(r,p,g);if(r==PERMS){loadCars();renderStatus();}else if(r==CAMERA_PERMISSION){if(Permissions.granted(this,Manifest.permission.CAMERA))scanQr();else pairStatus.setText("Brak zgody na aparat. Nadaj ją w ustawieniach aplikacji lub wpisz kod ręcznie.");}}
     private void loadCars(){
         String current=vault.car();
         Object selected=cars.getSelectedItem();if(selected instanceof Car&&!((Car)selected).mac.isEmpty())current=((Car)selected).mac;
@@ -157,19 +152,27 @@ public final class MainActivity extends Activity {
             String result=message;runOnUiThread(()->{if(isDestroyed())return;pairing=false;pairStatus.setText(result);code.setText("");renderStatus();});
         });
     }
+    private void scanQr(){
+        if(vault.has()||pairing)return;
+        if(!getPackageManager().hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)){pairStatus.setText("Telefon nie ma aparatu. Wpisz kod ręcznie.");return;}
+        if(!Permissions.granted(this,Manifest.permission.CAMERA)){requestPermissions(new String[]{Manifest.permission.CAMERA},CAMERA_PERMISSION);return;}
+        try{startActivityForResult(new Intent(this,QrActivity.class),SCAN_QR);}
+        catch(Exception e){pairStatus.setText("Nie można otworzyć skanera. Wpisz kod ręcznie.");}
+    }
     @Override protected void onActivityResult(int request,int result,Intent data){
-        IntentResult qr=IntentIntegrator.parseActivityResult(request,result,data);
-        if(qr!=null){
-            if(qr.getContents()!=null)try{
-                JSONObject obj=new JSONObject(qr.getContents());
-                if(obj.getInt("v")!=1)throw new IllegalArgumentException();
-                String host=Api.base(obj.getString("url")),c=obj.getString("code").replaceAll("[ -]","");
-                if(!c.matches("[0-9]{12}"))throw new IllegalArgumentException();
-                server.setText(host);code.setText(c);pairStatus.setText("Sprawdź adres serwera i kliknij Sparuj telefon.");
-            }catch(Exception e){pairStatus.setText("Nieprawidłowy kod QR Smart Gate.");}
+        super.onActivityResult(request,result,data);
+        if(request!=SCAN_QR)return;
+        if(result!=RESULT_OK||data==null){
+            if(data!=null&&data.hasExtra("error"))pairStatus.setText(data.getStringExtra("error"));
             return;
         }
-        super.onActivityResult(request,result,data);
+        try{
+            JSONObject obj=new JSONObject(data.getStringExtra("qr"));
+            if(obj.getInt("v")!=1)throw new IllegalArgumentException();
+            String host=Api.base(obj.getString("url")),c=obj.getString("code").replaceAll("[ -]","");
+            if(!c.matches("[0-9]{12}"))throw new IllegalArgumentException();
+            server.setText(host);code.setText(c);pairStatus.setText("Sprawdź adres serwera i kliknij Sparuj telefon.");
+        }catch(Exception e){pairStatus.setText("Nieprawidłowy kod QR Smart Gate.");}
     }
     private void forget(){
         if(TrackingService.running||starting||pairing)return;
