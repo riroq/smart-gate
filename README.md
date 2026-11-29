@@ -1,6 +1,6 @@
-# Smart Gate 0.4.3 (symulacja)
+# Smart Gate 0.5.0 — wersja do testów
 
-Integracja Home Assistant do zarządzania telefonami i przygotowania automatycznego otwierania bramy. **Nie steruje jeszcze bramą.** Nie podłączaj encji testowych do fizycznego sterowania.
+Integracja Home Assistant do automatycznego otwierania bramy. Domyślnie automatyka jest wyłączona, a tryb testowy nie wysyła impulsów. Nie uruchamiaj trybu rzeczywistego bez sprawdzenia czujników, napędu i wyłączenia starej automatyzacji.
 
 ## Instalacja przez HACS
 
@@ -41,3 +41,15 @@ Wszystkie żądania przez HTTPS z weryfikacją certyfikatu; odpowiedzi z danymi 
 Ochrona przed powtórzeniami obejmuje sesję (zmienia się po restarcie/ponownym połączeniu), rosnącą sekwencję, czas raportu i wersję konfiguracji. Nie dowodzi prawdziwości GPS ani Bluetooth; uprawniony telefon może sfabrykować raport. Przed fizycznym sterowaniem potrzebne są decyzje dotyczące modelu zaufania i niezależne testy bezpieczeństwa, w tym limitowanie ruchu na Cloudflare, bezpieczny czujnik stanu i blokada równoczesnych impulsów. Nie używaj raportów testowych do sterowania bramą.
 
 Nie testowano jeszcze integracji na działającym HA.
+
+
+## Zmiany w 0.5.0
+
+- Trzy zakładki: Konfiguracja, Telefony, Historia. Dwa istniejące czujniki binary_sensor i trzy różne kombinacje ON/OFF. Nie powstaje dodatkowa encja bramy; nie zmieniamy configuration.yaml.
+- Przykład Zamel: OFF/OFF zamknięta, OFF/ON pośrednia, ON/ON otwarta. Kierunek wyłącznie szacowany na podstawie przejść; przy nieznanym położeniu nie wysyłamy impulsów. Po utracie łączności stan pośredni nie pozwala potwierdzić kierunku.
+- Wybór istniejących stref HA; czas rozłączenia BT w domu konfigurowalny 10–3600 s (domyślnie 120). Reset po parkowaniu nie wymaga świeżego GPS, ale otwieranie nadal wymaga świeżych danych.
+- Globalna blokada zapisywana przed wywołaniem button.press. Po potwierdzeniu niezamkniętego stanu i kolejnym zamknięciu zwalnia się automatycznie. Po 10 s bez reakcji zapisujemy błąd, nie powtarzamy impulsu. Przy braku dowodu zakończenia cyklu (np. restart podczas ruchu, brak zmian czujników) wyłącz automatykę i fizycznie sprawdź zamknięcie przed ręcznym resetem globalnym. HA nie może samodzielnie zweryfikować, czy zatrzymane dane MQTT są rzeczywiście aktualne.
+- Tryb testowy nie wysyła impulsów i nie utrzymuje fizycznej blokady cyklu; zapobiega wielokrotnej symulacji w tym samym przebiegu. Indywidualne blokady pozostają trwałe. Tryb rzeczywisty na tym etapie ograniczony do HA Companion i encji button; raporty przyszłej aplikacji Android nie mogą jeszcze uruchamiać napędu. Przed włączeniem konieczne jest wyłączenie starej automatyzacji; integracja nie kontroluje impulsów z pilota, SUPLA ani innych automatyzacji. Nie zastępuje zabezpieczeń napędu.
+- Historia przypisuje decyzje użytkownikowi, opcjonalnie samochodowi, i operacje administracyjne administratorowi. Fizyczne zmiany stanu są przypisane systemowi, nie domniemanemu użytkownikowi. Filtry, wyszukiwanie, CSV, czyszczenie, okres 7/14/30/90 dni (domyślnie 30), limit 10 000 wpisów. Brak logowania każdej aktualizacji GPS.
+- Po aktualizacji wybierz oba sensory i zapisz ustawienia. Istniejące telefony oraz zaproszenia pozostają zachowane. Poprzednie sekcje README opisują historyczne wersje; w razie rozbieżności obowiązuje ta sekcja.
+- Najpierw test na HA bez sterowania fizycznego; dopiero po sprawdzeniu rzeczywistego sprzętu rozważ tryb rzeczywisty. Nie instaluj gałęzi deweloperskiej na produkcji bez kopii zapasowej.
