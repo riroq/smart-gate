@@ -1,0 +1,62 @@
+package pl.smartgate.ak52;
+import android.bluetooth.*;
+import android.content.*;
+import android.os.Build;
+import java.util.List;
+
+final class CarBluetooth implements AutoCloseable {
+    private final Context context;private final String mac;
+    private final BluetoothAdapter adapter;
+    private volatile BluetoothProfile a2dp,headset;
+    private volatile Boolean acl;
+    private volatile boolean closed;
+    private boolean registered;
+    private final BroadcastReceiver receiver=new BroadcastReceiver(){
+        @Override public void onReceive(Context c,Intent i){
+            if(BluetoothAdapter.ACTION_STATE_CHANGED.equals(i.getAction())){acl=null;return;}
+            BluetoothDevice d=Build.VERSION.SDK_INT>=33?i.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE,BluetoothDevice.class):i.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE);
+            try{if(d!=null&&mac.equalsIgnoreCase(d.getAddress())){
+                if(BluetoothDevice.ACTION_ACL_CONNECTED.equals(i.getAction()))acl=true;
+                if(BluetoothDevice.ACTION_ACL_DISCONNECTED.equals(i.getAction()))acl=false;
+            }}catch(SecurityException ignored){}
+        }
+    };
+    private final BluetoothProfile.ServiceListener listener=new BluetoothProfile.ServiceListener(){
+        public void onServiceConnected(int p,BluetoothProfile proxy){
+            if(closed){try{adapter.closeProfileProxy(p,proxy);}catch(Exception ignored){}return;}
+            if(p==BluetoothProfile.A2DP)a2dp=proxy;
+            if(p==BluetoothProfile.HEADSET)headset=proxy;
+        }
+        public void onServiceDisconnected(int p){if(p==BluetoothProfile.A2DP)a2dp=null;if(p==BluetoothProfile.HEADSET)headset=null;}
+    };
+    CarBluetooth(Context c,String selected){
+        context=c;mac=selected;BluetoothManager m=c.getSystemService(BluetoothManager.class);adapter=m==null?null:m.getAdapter();
+        if(adapter==null)return;
+        IntentFilter f=new IntentFilter(BluetoothDevice.ACTION_ACL_CONNECTED);f.addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED);f.addAction(BluetoothAdapter.ACTION_STATE_CHANGED);
+        if(Build.VERSION.SDK_INT>=33)c.registerReceiver(receiver,f,Context.RECEIVER_EXPORTED);else c.registerReceiver(receiver,f);registered=true;
+        try{adapter.getProfileProxy(c,listener,BluetoothProfile.A2DP);adapter.getProfileProxy(c,listener,BluetoothProfile.HEADSET);}catch(SecurityException ignored){}
+    }
+    private Boolean profile(BluetoothProfile p){
+        if(p==null)return null;
+        try{List<BluetoothDevice> list=p.getConnectedDevices();if(list==null)return null;
+            for(BluetoothDevice d:list)if(mac.equalsIgnoreCase(d.getAddress()))return true;
+            return false;
+        }catch(Exception e){return null;}
+    }
+    Boolean connected(){
+        if(closed||adapter==null)return null;
+        try{
+            if(!adapter.isEnabled())return false;
+            Boolean a=profile(a2dp),h=profile(headset);
+            if(Boolean.TRUE.equals(a)||Boolean.TRUE.equals(h))return true;
+            if(acl!=null)return acl;
+            return Boolean.FALSE.equals(a)&&Boolean.FALSE.equals(h)?Boolean.FALSE:null;
+        }catch(SecurityException e){return null;}
+    }
+    public void close(){
+        closed=true;
+        if(registered){try{context.unregisterReceiver(receiver);}catch(Exception ignored){}registered=false;}
+        if(adapter!=null){try{if(a2dp!=null)adapter.closeProfileProxy(BluetoothProfile.A2DP,a2dp);if(headset!=null)adapter.closeProfileProxy(BluetoothProfile.HEADSET,headset);}catch(Exception ignored){}}
+        a2dp=null;headset=null;acl=null;
+    }
+}

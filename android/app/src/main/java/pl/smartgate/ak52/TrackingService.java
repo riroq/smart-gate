@@ -1,0 +1,162 @@
+package pl.smartgate.ak52;
+
+import android.app.*;
+import android.content.*;
+import android.content.pm.ServiceInfo;
+import android.location.*;
+import android.os.*;
+import org.json.JSONObject;
+import java.util.concurrent.*;
+
+public final class TrackingService extends Service implements LocationListener {
+    static final String STOP="pl.smartgate.ak52.STOP";
+    private static final String CHANNEL="smart_gate_tracking";
+    private static final int NOTIFICATION=52;
+    static volatile boolean running=false;
+    static volatile String status="Udostępnianie zatrzymane";
+    private volatile Location gps,network;
+    private volatile boolean active;
+    private LocationManager locations;
+    private CarBluetooth bluetooth;
+    private ScheduledExecutorService executor;
+    private Vault.Credentials credentials;
+    private Api.Config config;
+    private long sequence;
+    private boolean terminal;
+    private final Handler main=new Handler(Looper.getMainLooper());
+
+    @Override public IBinder onBind(Intent intent){return null;}
+    @Override public int onStartCommand(Intent intent,int flags,int startId){
+        if(intent!=null&&STOP.equals(intent.getAction())){finish("Udostępnianie zatrzymane przez użytkownika");return START_NOT_STICKY;}
+        if(active)return START_NOT_STICKY;
+        if(!Permissions.ready(this)){finish("Brak wymaganych uprawnień");return START_NOT_STICKY;}
+        try{
+            NotificationManager nm=getSystemService(NotificationManager.class);
+            nm.createNotificationChannel(new NotificationChannel(CHANNEL,"Smart Gate — udostępnianie",NotificationManager.IMPORTANCE_LOW));
+            Notification n=notification("Uruchamianie udostępniania");
+            if(Build.VERSION.SDK_INT>=29)startForeground(NOTIFICATION,n,ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION|ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE);
+            else startForeground(NOTIFICATION,n);
+            Vault v=new Vault(this);credentials=v.load();String mac=v.car();
+            if(credentials==null||!mac.matches("(?i)[0-9a-f]{2}(:[0-9a-f]{2}){5}")){finish("Najpierw sparuj telefon i wybierz samochód");return START_NOT_STICKY;}
+            active=true;running=true;terminal=false;status="Oczekiwanie na GPS i Bluetooth";
+            locations=getSystemService(LocationManager.class);
+            if(locations==null)throw new IllegalStateException("No location manager");
+            bluetooth=new CarBluetooth(this,mac);
+            boolean provider=false;
+            for(String p:new String[]{LocationManager.GPS_PROVIDER,LocationManager.NETWORK_PROVIDER}){
+                try{if(locations.getAllProviders().contains(p)){locations.requestLocationUpdates(p,1000L,0f,this,Looper.getMainLooper());provider=true;}}catch(IllegalArgumentException ignored){}
+            }
+            if(!provider){finish("Brak obsługi lokalizacji");return START_NOT_STICKY;}
+            executor=Executors.newSingleThreadScheduledExecutor();schedule(0);
+        }catch(Exception e){finish("Nie można uruchomić usługi. Sprawdź lokalizację i uprawnienia.");}
+        return START_NOT_STICKY;
+    }
+    private Notification notification(String message){
+        int flags=PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT;
+        PendingIntent open=PendingIntent.getActivity(this,1,new Intent(this,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),flags);
+        PendingIntent stop=PendingIntent.getService(this,2,new Intent(this,TrackingService.class).setAction(STOP),flags);
+        return new Notification.Builder(this,CHANNEL).setSmallIcon(android.R.drawable.ic_menu_mylocation)
+            .setContentTitle("Smart Gate AK 52 — tryb testowy").setContentText(message)
+            .setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true).setCategory(Notification.CATEGORY_SERVICE)
+            .addAction(new Notification.Action.Builder(null,"Zatrzymaj",stop).build()).build();
+    }
+    private void publish(String message){
+        if(!active||message.equals(status))return;
+        status=message;main.post(()->{if(active)try{getSystemService(NotificationManager.class).notify(NOTIFICATION,notification(message));}catch(Exception ignored){}});
+    }
+    private void finish(String message){
+        terminal=true;active=false;status=message;stopSelf();
+    }
+    private void schedule(long seconds){
+        if(active&&executor!=null&&!executor.isShutdown())try{executor.schedule(this::cycle,seconds,TimeUnit.SECONDS);}catch(RejectedExecutionException ignored){}
+    }
+    private long ageMillis(Location l){
+        if(l==null)return Long.MAX_VALUE;
+        long n=SystemClock.elapsedRealtimeNanos()-l.getElapsedRealtimeNanos();
+        return n<0?Long.MAX_VALUE:n/1000000L;
+    }
+    private Location usable(Location l){
+        if(l==null||!l.hasAccuracy()||!Float.isFinite(l.getAccuracy())||l.getAccuracy()<0||l.getAccuracy()>100000
+           ||!Geo.valid(l.getLatitude(),l.getLongitude())||l.isFromMockProvider()||ageMillis(l)>config.maxAge*1000)return null;
+        return l;
+    }
+    private Location latest(){
+        Location g=usable(gps),n=usable(network);
+        if(g==null)return n;if(n==null)return g;
+        return g.getAccuracy()<=n.getAccuracy()?g:n;
+    }
+    private void cycle(){
+        long delay=5;
+        try{
+            if(!active)return;
+            if(!Permissions.ready(this)){finish("Cofnięto uprawnienia. Udostępnianie zatrzymane.");return;}
+            if(config==null){
+                Api.Reply r=Api.post(credentials.base,"config",credentials,null);
+                if(!active)return;
+                if(r.status==403){finish("Serwer odmówił dostępu. Skontaktuj się z administratorem.");return;}
+                if(!r.ok()){publish("Brak konfiguracji z serwera (HTTP "+r.status+")");return;}
+                config=new Api.Config(r.json);sequence=0;
+            }
+            delay=config.interval;
+            if(!config.ready()){publish("Administrator musi skonfigurować wszystkie trzy strefy");config=null;delay=5;return;}
+            if(!locations.isLocationEnabled()){publish("Włącz lokalizację w telefonie");return;}
+            Location l=latest();
+            Boolean bt=bluetooth.connected();
+            if(l==null){publish("Oczekiwanie na świeżą lokalizację GPS");return;}
+            if(bt==null){publish("Oczekiwanie na stan połączenia samochodu");return;}
+            double speed=l.hasSpeed()?l.getSpeed()*3.6:Double.NaN;
+            if(!Double.isFinite(speed)||speed<0||speed>500)speed=Double.NaN;
+            double lat=l.getLatitude(),lon=l.getLongitude();
+            JSONObject data=new JSONObject()
+                .put("bluetooth_connected",bt.booleanValue())
+                .put("near_gate",config.near(0,lat,lon))
+                .put("near_reset",config.near(1,lat,lon))
+                .put("near_home",config.near(2,lat,lon))
+                .put("moving",Double.isFinite(speed)&&speed>=config.minSpeed)
+                .put("gps_accuracy",(double)l.getAccuracy())
+                .put("gps_age_s",ageMillis(l)/1000.0);
+            if(Double.isFinite(speed))data.put("speed_kmh",speed);
+            if(!active)return;
+            JSONObject envelope=new JSONObject().put("session",config.session).put("sequence",++sequence)
+                .put("sent_at",config.now()).put("config_revision",config.revision).put("data",data);
+            Api.Reply r=Api.post(credentials.base,"report",credentials,envelope);
+            if(!active)return;
+            if(r.ok()){
+                Api.Config next=new Api.Config(r.json);
+                if(!next.session.equals(config.session)){config=null;delay=2;return;}
+                config=next;delay=config.interval;
+                String gate=switch(config.gateStatus){case "closed"->"zamknięta";case "open"->"otwarta";case "opening"->"otwiera się";case "closing"->"zamyka się";default->"nieznana";};
+                publish("Raport OK • BT "+(bt?"połączony":"rozłączony")+" • GPS "+Math.round(l.getAccuracy())+" m • Brama "+gate);
+            }else if(r.status==403){finish("Serwer odmówił dostępu. Udostępnianie zatrzymane.");}
+            else if(r.status==409){
+                if("config_changed".equals(r.error())){Api.Config next=new Api.Config(r.json);if(next.session.equals(config.session))config=next;else config=null;}
+                else if(!"replay".equals(r.error()))config=null;
+                publish("Synchronizacja konfiguracji i sesji");delay=2;
+            }else if(r.status==429){publish("Serwer ograniczył częstotliwość raportów");delay=5;}
+            else if(r.status==400){publish("Serwer odrzucił raport. Sprawdź zgodność wersji.");delay=10;}
+            else{publish("Brak potwierdzenia raportu (HTTP "+r.status+")");delay=5;}
+        }catch(Exception e){publish("Brak bezpiecznego połączenia lub danych. Ponawianie…");config=null;delay=5;}
+        finally{schedule(delay);}
+    }
+    @Override public void onLocationChanged(Location l){
+        if(!active)return;
+        Location copy=new Location(l);
+        if(LocationManager.GPS_PROVIDER.equals(l.getProvider()))gps=copy;else network=copy;
+    }
+    @Override public void onProviderDisabled(String p){
+        if(LocationManager.GPS_PROVIDER.equals(p))gps=null;
+        if(LocationManager.NETWORK_PROVIDER.equals(p))network=null;
+    }
+    @Override public void onProviderEnabled(String p){}
+    @Override public void onStatusChanged(String provider,int status,Bundle extras){}
+    @Override public void onDestroy(){
+        active=false;running=false;
+        if(executor!=null)executor.shutdownNow();
+        if(locations!=null)try{locations.removeUpdates(this);}catch(Exception ignored){}
+        if(bluetooth!=null)bluetooth.close();
+        gps=null;network=null;config=null;credentials=null;
+        main.removeCallbacksAndMessages(null);stopForeground(STOP_FOREGROUND_REMOVE);
+        if(!terminal)status="Udostępnianie zatrzymane";
+        super.onDestroy();
+    }
+}
