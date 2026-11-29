@@ -22,7 +22,7 @@ public final class TrackingService extends Service implements LocationListener {
     private Vault.Credentials credentials;
     private Api.Config config;
     private long sequence;
-    private boolean terminal;
+    private volatile boolean terminal;
     private final Handler main=new Handler(Looper.getMainLooper());
 
     @Override public IBinder onBind(Intent intent){return null;}
@@ -99,7 +99,7 @@ public final class TrackingService extends Service implements LocationListener {
             }
             delay=config.interval;
             if(!config.ready()){publish("Administrator musi skonfigurować wszystkie trzy strefy");config=null;delay=5;return;}
-            if(!locations.isLocationEnabled()){publish("Włącz lokalizację w telefonie");return;}
+            if(!(Build.VERSION.SDK_INT>=28?locations.isLocationEnabled():(locations.isProviderEnabled(LocationManager.GPS_PROVIDER)||locations.isProviderEnabled(LocationManager.NETWORK_PROVIDER)))){publish("Włącz lokalizację w telefonie");return;}
             Location l=latest();
             Boolean bt=bluetooth.connected();
             if(l==null){publish("Oczekiwanie na świeżą lokalizację GPS");return;}

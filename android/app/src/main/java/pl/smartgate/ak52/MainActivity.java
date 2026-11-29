@@ -56,7 +56,7 @@ public final class MainActivity extends Activity {
         pairButton=button("Sparuj telefon",()->pair());pairCard.addView(pairButton);
         scanButton=button("Skanuj kod QR",()->{
             if(vault.has()||pairing)return;
-            new IntentIntegrator(this).setDesiredBarcodeFormats(IntentIntegrator.QR_CODE).setPrompt("Zeskanuj kod Smart Gate").setBeepEnabled(false).setOrientationLocked(false).initiateScan();
+            new IntentIntegrator(this).setDesiredBarcodeFormats(IntentIntegrator.QR_CODE_TYPES).setPrompt("Zeskanuj kod Smart Gate").setBeepEnabled(false).setOrientationLocked(false).initiateScan();
         });pairCard.addView(scanButton);
         pairStatus=text("",14,MUTED,false);pairCard.addView(pairStatus);
         forgetButton=button("Usuń parowanie z telefonu",this::forget);pairCard.addView(forgetButton);
@@ -112,7 +112,7 @@ public final class MainActivity extends Activity {
             BluetoothManager m=getSystemService(BluetoothManager.class);BluetoothAdapter a=m==null?null:m.getAdapter();
             if(a!=null){
                 ArrayList<Car> found=new ArrayList<>();
-                for(BluetoothDevice d:a.getBondedDevices()){String n=d.getName();found.add(new Car(n==null||n.isBlank()?"Urządzenie Bluetooth":n,d.getAddress()));}
+                for(BluetoothDevice d:a.getBondedDevices()){String n=d.getName();found.add(new Car(n==null||n.trim().isEmpty()?"Urządzenie Bluetooth":n,d.getAddress()));}
                 found.sort(Comparator.comparing(x->x.name,String.CASE_INSENSITIVE_ORDER));carList.addAll(found);
             }
         }catch(Exception ignored){}
