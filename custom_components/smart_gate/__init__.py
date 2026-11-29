@@ -21,7 +21,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.event import async_track_time_interval
 from datetime import timedelta
-from .protocol import digest, new_secret, valid_base, validate_report
+from .protocol import digest, new_secret, valid_base, validate_report, pairing_status
 from .pairing import DURATIONS, PairLimiter, issue, consume, revoke, normalize_code, reveal, prune, replace_code
 from .security import InviteVault, ReportSession, revision
 from .logic import number, in_zone, bluetooth_connected, evaluate
@@ -293,6 +293,7 @@ async def async_setup(hass, config):
     hass.http.register_view(PairView())
     hass.http.register_view(ReportView())
     hass.http.register_view(ConfigView())
+    hass.http.register_view(StatusView())
     websocket_api.async_register_command(hass, ws_manage)
     await hass.http.async_register_static_paths([StaticPathConfig("/smart_gate_panel.js", str(Path(__file__).parent / "frontend" / "panel.js"), False)])
     return True
@@ -302,7 +303,7 @@ async def async_setup_entry(hass, entry):
     await m.load()
     hass.data[DOMAIN]["manager"] = m
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-    await panel_custom.async_register_panel(hass, frontend_url_path="smart-gate", webcomponent_name="smart-gate-panel", sidebar_title="Smart Gate", sidebar_icon="mdi:gate", module_url="/smart_gate_panel.js?v=054", require_admin=True)
+    await panel_custom.async_register_panel(hass, frontend_url_path="smart-gate", webcomponent_name="smart-gate-panel", sidebar_title="Smart Gate", sidebar_icon="mdi:gate", module_url="/smart_gate_panel.js?v=055", require_admin=True)
     entry.async_on_unload(hass.bus.async_listen("state_changed", m.gate_event))
     entry.async_on_unload(async_track_time_interval(hass, m.tick, timedelta(seconds=1)))
     return True
@@ -370,6 +371,25 @@ def authenticated_phone(m, request):
     if p and p.get("source") == "app" and p["enabled"] and secrets.compare_digest(p["hash"], digest(key)):
         return i
     return None
+
+class StatusView(HomeAssistantView):
+    """Read-only credential check, independent of GPS and report sessions."""
+    url = "/api/smart_gate/status"
+    name = "api:smart_gate:status"
+    requires_auth = False
+
+    async def post(self, request):
+        m = manager(request.app[KEY_HASS])
+        if m is None:
+            return api_response({"error": "not_ready"}, 503)
+        i = request.headers.get("X-Smart-Gate-Id", "")
+        key = request.headers.get("X-Smart-Gate-Key", "")
+        async with m.lock:
+            state = pairing_status(m.phones, i, key)
+        if state == "invalid":
+            return api_response({"error": "pairing_invalid"}, 403)
+        return api_response({"pairing": state})
+
 
 class ConfigView(HomeAssistantView):
     url = "/api/smart_gate/config"

@@ -33,6 +33,7 @@ public final class MainActivity extends Activity {
     private final ArrayList<Car> carList=new ArrayList<>();
     private boolean pairing,starting,checking,resumed;
     private long nextStatusCheck=0;
+    private String shownInvalidNotice="";
     private final Runnable ticker=new Runnable(){public void run(){renderStatus();pollPairing(false);handler.postDelayed(this,1000);}};
     private static final class Car{
         final String name,mac;Car(String n,String m){name=n;mac=m;}
@@ -121,7 +122,8 @@ public final class MainActivity extends Activity {
         boolean paired=vault.has(),active=TrackingService.running;
         if(active)starting=false;
         connection.setText(paired?PairState.label(PairState.state):"Brak parowania");
-        if(!paired&&!PairState.invalidNotice.isEmpty()){pairStatus.setText(PairState.invalidNotice);if(consent.isChecked())consent.setChecked(false);}
+        if(!paired&&!PairState.invalidNotice.isEmpty()&&!PairState.invalidNotice.equals(shownInvalidNotice)){shownInvalidNotice=PairState.invalidNotice;pairStatus.setText(shownInvalidNotice);if(consent.isChecked())consent.setChecked(false);}
+        if(paired)shownInvalidNotice="";
         server.setVisibility(paired?View.GONE:View.VISIBLE);code.setVisibility(paired?View.GONE:View.VISIBLE);pairButton.setVisibility(paired?View.GONE:View.VISIBLE);scanButton.setVisibility(paired?View.GONE:View.VISIBLE);forgetButton.setVisibility(paired?View.VISIBLE:View.GONE);
         pairButton.setEnabled(!pairing&&!active&&!starting);scanButton.setEnabled(!pairing&&!active&&!starting);forgetButton.setEnabled(!pairing&&!active&&!starting&&!checking);
         boolean ready=Permissions.ready(this);permissionStatus.setText(ready?"Uprawnienia: przyznane":"Wymagane: dokładna lokalizacja, Bluetooth i powiadomienia (Android 13+)");

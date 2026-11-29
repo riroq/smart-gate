@@ -1,4 +1,4 @@
-# Smart Gate 0.5.4 — wersja do testów
+# Smart Gate 0.5.5 — wersja do testów
 
 Integracja Home Assistant do automatycznego otwierania bramy. Domyślnie automatyka jest wyłączona, a tryb testowy nie wysyła impulsów. Nie uruchamiaj trybu rzeczywistego bez sprawdzenia czujników, napędu i wyłączenia starej automatyzacji.
 
@@ -59,3 +59,7 @@ Nie testowano jeszcze integracji na działającym HA.
 Czwarta zakładka administratora, Mapa, korzysta z lokalnie zainstalowanej karty HACS [Map Card](https://github.com/nathan-gs/ha-map-card). Instalacja karty jest niezależna od integracji. Smart Gate próbuje wczytać zasób z konfiguracji pulpitu lub standardowej lokalnej ścieżki HACS. Brak karty nie wpływa na automatykę.
 
 Strefy pochodzą z zapisanej konfiguracji Smart Gate (brama zielona, reset czerwony, dom niebieski), a promienie z encji HA, także dla stref pasywnych. Mapa pokazuje pozycje aktywnych użytkowników Companion z istniejących encji device_tracker. Widok wszystkich użytkowników lub okolicy bramy, lista z czasem aktualizacji encji, dokładnością GPS i danymi Bluetooth; pozycje nieaktualne są oznaczone w liście. Brak dostępnego GPS nie daje znacznika. Zablokowane telefony nie są pokazywane na mapie. Nie tworzymy nowych encji ani historii tras, nie zmieniamy automatyki ani protokołu v2. Przyszła aplikacja Android nie przesyła obecnie współrzędnych — jej mapa wymaga oddzielnej aktualizacji protokołu i świadomej zgody użytkownika. Podkład mapy jest pobierany przez Map Card z OpenStreetMap, a dostawca podkładu może otrzymywać żądania kafelków z przeglądarki. Testy na działającym HA pozostają do wykonania.
+
+## 0.5.5 — stan parowania
+
+POST /api/smart_gate/status z tymi samymi nagłówkami ID i Key, bez ciała. Zwraca HTTP 200 {"pairing":"active"} lub {"pairing":"blocked"} dla poprawnego klucza, 403 {"error":"pairing_invalid"} dla usuniętego telefonu lub nieprawidłowego klucza, 503 gdy integracja nie jest gotowa. Nie zmienia sesji ani blokad i nie przyjmuje lokalizacji. Android 0.1.2 sprawdza stan również bez GPS; nie kasuje parowania przy zwykłym błędzie sieci lub blokadzie administracyjnej.

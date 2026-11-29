@@ -30,3 +30,16 @@ def validate_report(data):
         elif type(v) not in (int, float) or not 0 <= v <= numbers[k] or not math.isfinite(v):
             raise ValueError("Nieprawidłowa wartość GPS/prędkości")
     return dict(data)
+
+
+def pairing_status(phones, phone_id, key):
+    """Do not expose whether an ID exists to callers without its token."""
+    if not isinstance(phone_id, str) or len(phone_id) != 32 or not isinstance(key, str) or not 1 <= len(key) <= 100:
+        return "invalid"
+    p = phones.get(phone_id)
+    if not p or p.get("source") != "app":
+        return "invalid"
+    saved = p.get("hash")
+    if not isinstance(saved, str) or not saved.isascii() or not secrets.compare_digest(saved, digest(key)):
+        return "invalid"
+    return "active" if p.get("enabled") else "blocked"
