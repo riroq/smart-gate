@@ -56,7 +56,7 @@ public final class MainActivity extends Activity {
         pairButton=button("Sparuj telefon",()->pair());pairCard.addView(pairButton);
         scanButton=button("Skanuj kod QR",()->{
             if(vault.has()||pairing)return;
-            new IntentIntegrator(this).setDesiredBarcodeFormats(IntentIntegrator.QR_CODE_TYPES).setPrompt("Zeskanuj kod Smart Gate").setBeepEnabled(false).setOrientationLocked(false).initiateScan();
+            new IntentIntegrator(this).setDesiredBarcodeFormats(Collections.singletonList("QR_CODE")).setPrompt("Zeskanuj kod Smart Gate").setBeepEnabled(false).setOrientationLocked(false).initiateScan();
         });pairCard.addView(scanButton);
         pairStatus=text("",14,MUTED,false);pairCard.addView(pairStatus);
         forgetButton=button("Usuń parowanie z telefonu",this::forget);pairCard.addView(forgetButton);
