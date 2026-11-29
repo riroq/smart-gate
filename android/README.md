@@ -42,3 +42,7 @@ Workflow Smart Gate signed Android release uruchamiany ręcznie na main. Wymaga 
 ## 0.2.1
 
 Istniejące banery Smart Gate z integracji HA w nagłówku, wersja odczytywana z pakietu APK, osobny skrót do autostartu Xiaomi/HyperOS. Próba otwarcia ekranu producenta, następnie akcja systemowa MIUI, a gdy niedostępne — instrukcja i ustawienia aplikacji systemu. Użytkownik sam nadaje zgodę; aplikacja nie odczytuje stanu prywatnego przełącznika HyperOS. Integracja HA 0.5.6 pozostaje bez zmian.
+
+### Automatyczna publikacja
+
+Zmiana android/app/build.gradle na main (lub zmiana workflow publikacji) uruchamia automatyczny proces podpisywania. Preflight sprawdza, czy wydanie android-vX.Y.Z już istnieje; jeśli tak, pomija budowanie i nie nadpisuje pliku. Nowe wydanie jest publikowane dopiero po przejściu testów Androida i weryfikacji podpisu. Publikacja pozostaje prerelease i nie zmienia wersji HACS. Ręczne uruchomienie workflow nadal możliwe. Nie publikujemy podpisanych APK z pull requestów. Przy kolejnej aktualizacji zwiększ versionCode i versionName. Pierwsze przejście z APK debug wymaga odinstalowania starej aplikacji i ponownego parowania; późniejsze wydania zachowują dane przy tym samym podpisie.
