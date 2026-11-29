@@ -232,8 +232,11 @@ class Manager:
                     diag["reason"] = "Raport aplikacji – sterowanie rzeczywiste jeszcze niedostępne"
                 bt = r["data"].get("bluetooth_connected") if r else None
                 diag["bt"] = bt
-                if old_diag.get("bt") != bt and bt is not None:
-                    self.record("bluetooth", "Połączono Bluetooth" if bt else "Rozłączono Bluetooth", i)
+                old_bt = old_diag.get("bt")
+                if (old_bt is True and bt is False) or (old_bt is False and bt is True):
+                    car = p.get("car") or "przypisany samochód"
+                    message = "Połączono z samochodem" if bt else "Rozłączono z samochodem"
+                    self.record("bluetooth", f"{message}: {car}", i)
                     dirty = True
                 if r and r["data"].get("near_gate") is True and old_diag.get("reason") != diag["reason"] and not diag["simulated_open"]:
                     dirty = self.record("decision", diag["reason"], i) or dirty
@@ -299,7 +302,7 @@ async def async_setup_entry(hass, entry):
     await m.load()
     hass.data[DOMAIN]["manager"] = m
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-    await panel_custom.async_register_panel(hass, frontend_url_path="smart-gate", webcomponent_name="smart-gate-panel", sidebar_title="Smart Gate", sidebar_icon="mdi:gate", module_url="/smart_gate_panel.js?v=051", require_admin=True)
+    await panel_custom.async_register_panel(hass, frontend_url_path="smart-gate", webcomponent_name="smart-gate-panel", sidebar_title="Smart Gate", sidebar_icon="mdi:gate", module_url="/smart_gate_panel.js?v=052", require_admin=True)
     entry.async_on_unload(hass.bus.async_listen("state_changed", m.gate_event))
     entry.async_on_unload(async_track_time_interval(hass, m.tick, timedelta(seconds=1)))
     return True
