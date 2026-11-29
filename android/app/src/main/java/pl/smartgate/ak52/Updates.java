@@ -17,7 +17,7 @@ import java.util.concurrent.TimeUnit;
 import javax.net.ssl.HttpsURLConnection;
 
 final class Updates {
-    private static final String API="https://api.github.com/repos/riroq/smart-gate/releases/latest";
+    private static final String API="https://api.github.com/repos/riroq/smart-gate/releases?per_page=50";
     private static final String PREFIX="https://github.com/riroq/smart-gate/releases/download/android-v";
     private static final long MAX=80L*1024*1024;
     private static SharedPreferences prefs(Context c){return c.getSharedPreferences("smart_gate_updates",Context.MODE_PRIVATE);}
@@ -48,7 +48,7 @@ final class Updates {
     }
     private static JSONObject metadata() throws Exception{
         HttpsURLConnection c=connect(API);
-        try(InputStream in=c.getInputStream();ByteArrayOutputStream out=new ByteArrayOutputStream()){byte[] b=new byte[4096];int n;while((n=in.read(b))!=-1){if(out.size()+n>512000)throw new IOException("Metadata too large");out.write(b,0,n);}return new JSONObject(out.toString("UTF-8"));}finally{c.disconnect();}
+        try(InputStream in=c.getInputStream();ByteArrayOutputStream out=new ByteArrayOutputStream()){byte[] b=new byte[4096];int n;while((n=in.read(b))!=-1){if(out.size()+n>512000)throw new IOException("Metadata too large");out.write(b,0,n);}JSONArray releases=new JSONArray(out.toString("UTF-8"));JSONObject best=null;String highest="0.0.0";for(int i=0;i<releases.length();i++){JSONObject r=releases.getJSONObject(i);String tag=r.optString("tag_name");if(r.optBoolean("draft")||!tag.startsWith("android-v"))continue;try{String v=tag.substring(9);if(compare(v,highest)>0){highest=v;best=r;}}catch(IllegalArgumentException ignored){}}if(best==null)throw new IOException("No Android release");return best;}finally{c.disconnect();}
     }
     static int compare(String a,String b){
         if(!a.matches("[0-9]{1,4}\\.[0-9]{1,4}\\.[0-9]{1,4}")||!b.matches("[0-9]{1,4}\\.[0-9]{1,4}\\.[0-9]{1,4}"))throw new IllegalArgumentException("Invalid version");
@@ -72,7 +72,7 @@ final class Updates {
         prefs(c).edit().putLong("checked",System.currentTimeMillis()).apply();
         try{
             JSONObject release=metadata();String tag=release.getString("tag_name");
-            if(!tag.startsWith("android-v")||release.optBoolean("draft")||release.optBoolean("prerelease"))throw new IOException("No Android release");
+            if(!tag.startsWith("android-v")||release.optBoolean("draft"))throw new IOException("No Android release");
             String version=tag.substring("android-v".length());
             if(compare(version,installed(c,0).versionName)<=0){prefs(c).edit().remove("available").remove("download_version").apply();file(c).delete();message(c,"Masz aktualną wersję.");return;}
             JSONArray assets=release.getJSONArray("assets");JSONObject apk=null;String name="Smart-Gate-AK52-"+version+".apk";

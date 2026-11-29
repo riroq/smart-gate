@@ -67,7 +67,7 @@ final class PairState {
                     }
                 }else{snapshot=new JSONObject();snapshotAt=-1;snapshotWall=0;}
                 if(previous!=result){Diagnostics.add(label(result));if(previous==State.ACTIVE&&result==State.OFFLINE)notifyEvent(context,"Smart Gate","Utracono połączenie z serwerem.",58);}
-                GateWidget.refresh(context);
+                try{GateWidget.refresh(context);}catch(Exception ignored){}
                 return result;
             }catch(Exception e){state=State.OFFLINE;checkedAt=SystemClock.elapsedRealtime();return State.OFFLINE;}
         }

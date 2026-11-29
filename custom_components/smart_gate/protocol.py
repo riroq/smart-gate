@@ -43,3 +43,23 @@ def pairing_status(phones, phone_id, key):
     if not isinstance(saved, str) or not saved.isascii() or not secrets.compare_digest(saved, digest(key)):
         return "invalid"
     return "active" if p.get("enabled") else "blocked"
+
+
+def mobile_status_payload(phone, settings, gate, global_blocked, diagnostics, fresh, now):
+    """Only the authenticated phone's diagnostic and gate state, no coordinates."""
+    d = diagnostics or {}
+    checks = d.get("checks", {}) if fresh else {}
+    return {
+        "pairing": "active", "api_version": 3, "server_time": now,
+        "name": phone.get("name", ""), "car": phone.get("car", ""),
+        "gate_status": gate if gate in ("closed", "open", "opening", "closing", "unknown", "unavailable") else "unknown",
+        "automation_enabled": bool(settings.get("automation_enabled")),
+        "test_mode": bool(settings.get("test_mode")),
+        "app_can_actuate": False, "locked": bool(phone.get("locked", True)),
+        "global_blocked": bool(global_blocked), "report_fresh": bool(fresh),
+        "checks": {k: bool(v) for k, v in checks.items() if k in (
+            "gps_fresh", "gps_accurate", "bluetooth", "moving", "near_gate", "gate_closed", "unlocked", "zones_valid")},
+        "reason": d.get("reason", "") if fresh else "Brak aktualnego raportu",
+        "last_simulated_open": phone.get("last_simulated_open"),
+        "interval": settings.get("interval", 5),
+    }

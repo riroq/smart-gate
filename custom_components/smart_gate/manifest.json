@@ -1,7 +1,7 @@
 {
   "domain": "smart_gate",
   "name": "Smart Gate",
-  "version": "0.5.5",
+  "version": "0.5.6",
   "config_flow": true,
   "dependencies": [
     "http",

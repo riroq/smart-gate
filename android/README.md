@@ -1,6 +1,6 @@
-# Smart Gate AK 52 Android 0.1.2 — wersja testowa
+# Smart Gate AK 52 Android 0.2.0 — wersja testowa
 
-Aplikacja Android (8.0+, Java, SDK 35), niezależna od HA Companion. Współpracuje z protokołem 2 integracji Smart Gate 0.5.4; nie ma dostępu do konta HA i nie wysyła poleceń otwarcia.
+Aplikacja Android (8.0+, Java, SDK 35), niezależna od HA Companion. Współpracuje z protokołem 2 integracji Smart Gate 0.5.6; nie ma dostępu do konta HA i nie wysyła poleceń otwarcia.
 
 ## Budowanie
 
@@ -32,3 +32,9 @@ Skaner QR używa CameraX i lokalnego dekodera ZXing. Uprawnienie CAMERA jest ż�
 ## 0.1.2
 
 Wymaga integracji 0.5.5. Sprawdzenie parowania przez /status podczas otwartej aplikacji lub uruchomionej usługi co około 10 sekund, niezależnie od GPS i Bluetooth. Potwierdzone unieważnienie usuwa klucz lokalny; blokada zachowuje klucz, ale zatrzymuje usługę. Po odblokowaniu uruchom udostępnianie ręcznie. Brak sieci i błędy pośrednika nie kasują parowania. Gdy aplikacja i usługa są zamknięte, stan jest sprawdzany po ponownym otwarciu.
+
+## 0.2.0
+Nowy interfejs z trzema zakładkami, stan bramy (animacja wskazuje szacowany kierunek), autostart po BOOT_COMPLETED i MY_PACKAGE_REPLACED po wyrażeniu zgody, START_STICKY przy odzyskiwaniu procesu, lokalizacja w tle, wybór wielu sparowanych samochodów, adaptacyjna częstotliwość odczytu GPS, diagnostyka i eksport ostatnich zdarzeń z pamięci, powiadomienia opcjonalne, jasny motyw, widżet ostatniego odczytu, rozparowanie serwerowe. Blokada administracyjna wstrzymuje odczyty GPS i raporty, pozostawia kontrolę statusu, odblokowanie wznawia działanie wyłącznie przy wcześniej włączonej usłudze. Ręczne zatrzymanie zapisuje wyłączenie. Android nie gwarantuje działania po force stop, ograniczeniach HyperOS ani przed pierwszym odblokowaniem telefonu. Widżet opisuje ostatni odczyt, nie stan na żywo. Raport v2 bez współrzędnych i bez fizycznego sterowania. Testy telefonów i pojazdów nadal konieczne.
+
+### Podpisywanie i aktualizacje
+Workflow Smart Gate signed Android release uruchamiany ręcznie na main. Wymaga jednorazowo prywatnego keystore właściciela oraz czterech GitHub Actions Secrets: SG_KEYSTORE_B64, SG_STORE_PASSWORD, SG_KEY_ALIAS, SG_KEY_PASSWORD. Nie przechowuj ich w repo ani w czacie. Zabezpiecz kopię keystore offline. Workflow weryfikuje podpis apksigner i publikuje APK jako testowy prerelease android-vX.Y.Z, żeby nie mieszać ze stabilnymi wydaniami HACS. Aplikacja przegląda publiczne wydania Androida, sprawdza wersję, rozmiar, sumę SHA-256 jeśli jest dostępna, identyfikator pakietu, versionCode i zgodność certyfikatu z zainstalowaną aplikacją. WorkManager sprawdza około raz dziennie, z ograniczeniami systemu; pobieranie automatyczne i Wi-Fi są opcjonalne. Instalacja wymaga zgody Androida. Debug APK nie przejdzie aktualizacji podpisanej innym kluczem — jednorazowo odinstaluj testową wersję i sparuj ponownie po instalacji podpisanego APK. Nie publikuj kluczy i nie zmieniaj klucza pomiędzy wydaniami. Pierwsze wydanie podpisane wymaga konfiguracji właściciela i scalenia kodu do main. Nie włączaj rzeczywistego otwierania bez testów bezpieczeństwa.

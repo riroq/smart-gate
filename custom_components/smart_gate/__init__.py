@@ -21,7 +21,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.event import async_track_time_interval
 from datetime import timedelta
-from .protocol import digest, new_secret, valid_base, validate_report, pairing_status
+from .protocol import digest, new_secret, valid_base, validate_report, pairing_status, mobile_status_payload
 from .pairing import DURATIONS, PairLimiter, issue, consume, revoke, normalize_code, reveal, prune, replace_code
 from .security import InviteVault, ReportSession, revision
 from .logic import number, in_zone, bluetooth_connected, evaluate
@@ -294,6 +294,7 @@ async def async_setup(hass, config):
     hass.http.register_view(ReportView())
     hass.http.register_view(ConfigView())
     hass.http.register_view(StatusView())
+    hass.http.register_view(UnpairView())
     websocket_api.async_register_command(hass, ws_manage)
     await hass.http.async_register_static_paths([StaticPathConfig("/smart_gate_panel.js", str(Path(__file__).parent / "frontend" / "panel.js"), False)])
     return True
@@ -303,7 +304,7 @@ async def async_setup_entry(hass, entry):
     await m.load()
     hass.data[DOMAIN]["manager"] = m
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-    await panel_custom.async_register_panel(hass, frontend_url_path="smart-gate", webcomponent_name="smart-gate-panel", sidebar_title="Smart Gate", sidebar_icon="mdi:gate", module_url="/smart_gate_panel.js?v=055", require_admin=True)
+    await panel_custom.async_register_panel(hass, frontend_url_path="smart-gate", webcomponent_name="smart-gate-panel", sidebar_title="Smart Gate", sidebar_icon="mdi:gate", module_url="/smart_gate_panel.js?v=056", require_admin=True)
     entry.async_on_unload(hass.bus.async_listen("state_changed", m.gate_event))
     entry.async_on_unload(async_track_time_interval(hass, m.tick, timedelta(seconds=1)))
     return True
@@ -386,9 +387,55 @@ class StatusView(HomeAssistantView):
         key = request.headers.get("X-Smart-Gate-Key", "")
         async with m.lock:
             state = pairing_status(m.phones, i, key)
-        if state == "invalid":
-            return api_response({"error": "pairing_invalid"}, 403)
-        return api_response({"pairing": state})
+            if state == "invalid":
+                return api_response({"error": "pairing_invalid"}, 403)
+            if state == "blocked":
+                return api_response({"pairing": state})
+            return api_response(mobile_status_payload(
+                m.phones[i], m.settings, m.gate_state.state, bool(m.guard),
+                m.diagnostics.get(i), m.fresh(i), time.time()))
+
+
+class UnpairView(HomeAssistantView):
+    """A phone may revoke only its own credential, even while blocked."""
+    url = "/api/smart_gate/unpair"
+    name = "api:smart_gate:unpair"
+    requires_auth = False
+
+    async def post(self, request):
+        hass = request.app[KEY_HASS]
+        m = manager(hass)
+        if m is None:
+            return api_response({"error": "not_ready"}, 503)
+        i = request.headers.get("X-Smart-Gate-Id", "")
+        key = request.headers.get("X-Smart-Gate-Key", "")
+        async with m.lock:
+            if pairing_status(m.phones, i, key) == "invalid":
+                return api_response({"error": "pairing_invalid"}, 403)
+            p = m.phones.pop(i)
+            old_history = list(m.history)
+            m.record("admin", "Telefon sam unieważnił parowanie", i, p["name"])
+            try:
+                await m.save()
+            except Exception:
+                m.phones[i] = p
+                m.history = old_history
+                return api_response({"error": "storage_failed"}, 503)
+            m.sessions.pop(i, None)
+            m.reports.pop(i, None)
+            m.disconnect_timers.pop(i, None)
+            m.diagnostics.pop(i, None)
+            m.decision_times = {k:v for k,v in m.decision_times.items() if k[0] != i}
+            m.changed()
+            registry = er.async_get(hass)
+            devices = dr.async_get(hass)
+            device = devices.async_get_device(identifiers={(DOMAIN, i)})
+            if device:
+                for entity in er.async_entries_for_device(registry, device.id, include_disabled_entities=True):
+                    if entity.platform == DOMAIN:
+                        registry.async_remove(entity.entity_id)
+                devices.async_remove_device(device.id)
+        return api_response({"pairing": "removed"})
 
 
 class ConfigView(HomeAssistantView):

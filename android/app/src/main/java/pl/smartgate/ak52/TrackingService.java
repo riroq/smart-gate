@@ -24,7 +24,7 @@ public final class TrackingService extends Service implements LocationListener {
     private long sequence;
     private long nextPairCheck=0;
     private volatile boolean terminal;
-    private long requestedGpsMs=-1;
+    private volatile long requestedGpsMs=-1;
     private Options options;
     private boolean locationActive;
     private final Handler main=new Handler(Looper.getMainLooper());
@@ -77,8 +77,8 @@ public final class TrackingService extends Service implements LocationListener {
         main.post(()->{
             if(!active||locations==null)return;
             try{
-                locations.removeUpdates(this);locationActive=false;gps=null;network=null;
-                if(ms<=0)return;
+                locations.removeUpdates(this);locationActive=false;
+                if(ms<=0){gps=null;network=null;PairState.localGps=PairState.localDistance=PairState.localSpeed=PairState.localZones="—";return;}
                 for(String p:new String[]{LocationManager.GPS_PROVIDER,LocationManager.NETWORK_PROVIDER}){
                     if(locations.getAllProviders().contains(p)){locations.requestLocationUpdates(p,ms,0f,this,Looper.getMainLooper());locationActive=true;}
                 }

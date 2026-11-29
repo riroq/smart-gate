@@ -43,7 +43,7 @@ final class CarBluetooth implements AutoCloseable {
     private Boolean profile(BluetoothProfile p){
         if(p==null)return null;
         try{List<BluetoothDevice> list=p.getConnectedDevices();if(list==null)return null;
-            for(BluetoothDevice d:list)if(mac.equalsIgnoreCase(d.getAddress()))return true;
+            for(BluetoothDevice d:list)if(macs.contains(d.getAddress().toUpperCase(Locale.ROOT)))return true;
             return false;
         }catch(Exception e){return null;}
     }

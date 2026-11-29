@@ -91,7 +91,7 @@ public final class MainActivity extends Activity {
         wifiOnly=option(updates,"Pobieraj tylko przez Wi-Fi","wifi_only",true,()->Updates.schedule(this));
         updateStatus=text("",14,MUTED,false);updates.addView(updateStatus);
         checkUpdates=button("Sprawdź aktualizacje teraz",()->Updates.checkNow(this));updates.addView(checkUpdates);
-        installUpdate=button("Zainstaluj pobraną aktualizację",()->Updates.install(this));updates.addView(installUpdate);
+        installUpdate=button("Pobierz / zainstaluj aktualizację",()->Updates.install(this));updates.addView(installUpdate);
         note(updates,"Instalacja wymaga potwierdzenia Androida i identycznego podpisu cyfrowego. Wersje debug mogą wymagać ponownej instalacji.");
 
         LinearLayout checks=card(diagnostic,"Diagnostyka urządzenia");
@@ -146,7 +146,7 @@ public final class MainActivity extends Activity {
         for(int i=0;i<list.size();i++){labels[i]=list.get(i).toString();checked[i]=selected.contains(list.get(i).mac);}
         new AlertDialog.Builder(this).setTitle("Wybierz jeden lub kilka samochodów").setMultiChoiceItems(labels,checked,(d,i,yes)->checked[i]=yes).setPositiveButton("Zapisz",(d,w)->{ArrayList<String> macs=new ArrayList<>();for(int i=0;i<checked.length;i++)if(checked[i])macs.add(list.get(i).mac);vault.car(String.join(",",macs));render();}).setNegativeButton("Anuluj",null).show();
     }
-    private String selectedCars(){String selected=vault.car();if(selected.isEmpty())return "Nie wybrano samochodu";Set<String> macs=new HashSet<>(Arrays.asList(selected.split(",")));ArrayList<String> names=new ArrayList<>();for(Car c:bonded())if(macs.remove(c.mac))names.add(c.name);return names.size()+macs.size()+" • "+String.join(", ",names)+(macs.isEmpty()?"":" • "+macs.size()+" niedostępne w liście");}
+    private String selectedCars(){String selected=vault.car();if(selected.isEmpty())return "Nie wybrano samochodu";Set<String> macs=new HashSet<>(Arrays.asList(selected.split(",")));ArrayList<String> names=new ArrayList<>();for(Car c:bonded())if(macs.remove(c.mac))names.add(c.name);return (names.size()+macs.size())+" • "+String.join(", ",names)+(macs.isEmpty()?"":" • "+macs.size()+" niedostępne w liście");}
     private String yes(boolean b){return b?"✓":"✗";}
     private String diag(JSONObject checks,String k,String label){return (checks!=null&&checks.has(k)?yes(checks.optBoolean(k)):"—")+" "+label+"\n";}
     private void render(){

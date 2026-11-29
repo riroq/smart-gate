@@ -49,4 +49,4 @@ jobs:
           TAG="android-v$VERSION"
           APK="Smart-Gate-AK52-$VERSION.apk"
           cp android/app/build/outputs/apk/release/app-release.apk "$APK"
-          gh release create "$TAG" "$APK" --target "$GITHUB_SHA" --title "Smart Gate Android $VERSION" --notes "Podpisana wersja Android. Wymaga integracji Smart Gate 0.5.6 lub nowszej. Sterowanie z aplikacji pozostaje testowe." --latest
+          gh release create "$TAG" "$APK" --target "$GITHUB_SHA" --title "Smart Gate Android $VERSION" --notes "Podpisana wersja Android. Wymaga integracji Smart Gate 0.5.6 lub nowszej. Sterowanie z aplikacji pozostaje testowe." --prerelease
