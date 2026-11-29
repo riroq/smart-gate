@@ -1,4 +1,4 @@
-# Smart Gate 0.5.0 — wersja do testów
+# Smart Gate 0.5.4 — wersja do testów
 
 Integracja Home Assistant do automatycznego otwierania bramy. Domyślnie automatyka jest wyłączona, a tryb testowy nie wysyła impulsów. Nie uruchamiaj trybu rzeczywistego bez sprawdzenia czujników, napędu i wyłączenia starej automatyzacji.
 
@@ -53,3 +53,9 @@ Nie testowano jeszcze integracji na działającym HA.
 - Historia przypisuje decyzje użytkownikowi, opcjonalnie samochodowi, i operacje administracyjne administratorowi. Fizyczne zmiany stanu są przypisane systemowi, nie domniemanemu użytkownikowi. Filtry, wyszukiwanie, CSV, czyszczenie, okres 7/14/30/90 dni (domyślnie 30), limit 10 000 wpisów. Brak logowania każdej aktualizacji GPS.
 - Po aktualizacji wybierz oba sensory i zapisz ustawienia. Istniejące telefony oraz zaproszenia pozostają zachowane. Poprzednie sekcje README opisują historyczne wersje; w razie rozbieżności obowiązuje ta sekcja.
 - Najpierw test na HA bez sterowania fizycznego; dopiero po sprawdzeniu rzeczywistego sprzętu rozważ tryb rzeczywisty. Nie instaluj gałęzi deweloperskiej na produkcji bez kopii zapasowej.
+
+## Mapa (0.5.4)
+
+Czwarta zakładka administratora, Mapa, korzysta z lokalnie zainstalowanej karty HACS [Map Card](https://github.com/nathan-gs/ha-map-card). Instalacja karty jest niezależna od integracji. Smart Gate próbuje wczytać zasób z konfiguracji pulpitu lub standardowej lokalnej ścieżki HACS. Brak karty nie wpływa na automatykę.
+
+Strefy pochodzą z zapisanej konfiguracji Smart Gate (brama zielona, reset czerwony, dom niebieski), a promienie z encji HA, także dla stref pasywnych. Mapa pokazuje pozycje aktywnych użytkowników Companion z istniejących encji device_tracker. Widok wszystkich użytkowników lub okolicy bramy, lista z czasem aktualizacji encji, dokładnością GPS i danymi Bluetooth; pozycje nieaktualne są oznaczone w liście. Brak dostępnego GPS nie daje znacznika. Zablokowane telefony nie są pokazywane na mapie. Nie tworzymy nowych encji ani historii tras, nie zmieniamy automatyki ani protokołu v2. Przyszła aplikacja Android nie przesyła obecnie współrzędnych — jej mapa wymaga oddzielnej aktualizacji protokołu i świadomej zgody użytkownika. Podkład mapy jest pobierany przez Map Card z OpenStreetMap, a dostawca podkładu może otrzymywać żądania kafelków z przeglądarki. Testy na działającym HA pozostają do wykonania.

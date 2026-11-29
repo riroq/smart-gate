@@ -1,20 +1,20 @@
 class SmartGatePanel extends HTMLElement {
   constructor(){super();this.attachShadow({mode:'open'});this.ready=false;this._busy=false;}
-  set hass(h){this._hass=h;if(this.isConnected&&!this.ready&&h?.user?.is_admin)this.init();}
+  set hass(h){this._hass=h;if(this.isConnected&&!this.ready&&h?.user?.is_admin)this.init();if(this.tab==='map'&&this.mapCard&&h?.user?.is_admin)this.mapCard.hass=h;}
   connectedCallback(){if(this._hass?.user?.is_admin&&!this.ready)this.init();}
-  disconnectedCallback(){clearInterval(this.timer);clearTimeout(this.qrTimer);this.ready=false;this.activeInvite=null;}
+  disconnectedCallback(){clearInterval(this.timer);clearTimeout(this.qrTimer);this.ready=false;this.activeInvite=null;this.mapCard=null;this.mapData=null;this.mapConfigKey=null;}
   call(action,extra={}){return this._hass.callWS({type:'smart_gate/manage',action,...extra});}
   el(tag,txt,cls){const n=document.createElement(tag);if(txt!==undefined)n.textContent=txt;if(cls)n.className=cls;return n;}
   button(text,fn){const b=this.el('button',text);b.onclick=()=>this.run(fn);return b;}
   async run(fn){try{this.error.textContent='';await fn();}catch(e){this.error.textContent=e?.message||String(e);}}
   setStatus(node,message,error=false){node.textContent=message;node.className=error?'error':'success';node.setAttribute('role',error?'alert':'status');}
   async init(){this.ready=true;const r=this.shadowRoot;r.replaceChildren();
-    const style=this.el('style');style.textContent=':host{display:block;color:var(--primary-text-color);background:var(--primary-background-color);height:100%;overflow:auto;font-family:inherit}main{max-width:900px;margin:auto;padding:20px}section{background:var(--card-background-color);border:1px solid var(--divider-color);border-radius:14px;padding:18px;margin:16px 0}h1{font-size:27px}h2{font-size:18px}label{display:block;margin:12px 0 4px}input,select,button{font:inherit;color:inherit;background:var(--card-background-color);border:1px solid var(--divider-color);border-radius:8px;padding:10px;box-sizing:border-box}input,select{width:100%}button{cursor:pointer;margin:6px 6px 0 0}button:hover{border-color:var(--primary-color)}button:disabled{opacity:.55;cursor:default}.success{color:var(--success-color,#2e9b55)}.muted{color:var(--secondary-text-color)}.phone{border-top:1px solid var(--divider-color);padding:12px 0}.error{color:var(--error-color,#d33)}img{width:min(240px,100%);background:white}.notice{border-left:4px solid var(--primary-color);padding-left:12px}';r.append(style);
-    const main=this.el('main');r.append(main);main.append(this.el('h1','Smart Gate 0.5.3'),this.modeNotice=this.el('p','Wczytywanie ustawień…','notice'));
+    const style=this.el('style');style.textContent=':host{display:block;color:var(--primary-text-color);background:var(--primary-background-color);height:100%;overflow:auto;font-family:inherit}main{max-width:900px;margin:auto;padding:20px}main.map-wide{max-width:none}.map-host{width:100%;min-width:0}.map-host map-card{display:block;width:100%}.map-legend{display:flex;gap:14px;flex-wrap:wrap;margin:12px 0}.map-legend span{display:inline-flex;align-items:center;gap:6px}.map-dot{width:12px;height:12px;border-radius:50%;display:inline-block;flex:none}.map-tools{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.map-tools button{margin:0}.map-tools select{width:auto;max-width:100%}.map-users{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr));gap:12px}.map-user{padding:8px 12px;border:1px solid var(--divider-color);border-radius:9px}.map-user p{margin:6px 0}section[hidden]{display:none}section{background:var(--card-background-color);border:1px solid var(--divider-color);border-radius:14px;padding:18px;margin:16px 0}h1{font-size:27px}h2{font-size:18px}label{display:block;margin:12px 0 4px}input,select,button{font:inherit;color:inherit;background:var(--card-background-color);border:1px solid var(--divider-color);border-radius:8px;padding:10px;box-sizing:border-box}input,select{width:100%}button{cursor:pointer;margin:6px 6px 0 0}button:hover{border-color:var(--primary-color)}button:disabled{opacity:.55;cursor:default}.success{color:var(--success-color,#2e9b55)}.muted{color:var(--secondary-text-color)}.phone{border-top:1px solid var(--divider-color);padding:12px 0}.error{color:var(--error-color,#d33)}img{width:min(240px,100%);background:white}.notice{border-left:4px solid var(--primary-color);padding-left:12px}';r.append(style);
+    const main=this.el('main');this.main=main;r.append(main);main.append(this.el('h1','Smart Gate 0.5.4'),this.modeNotice=this.el('p','Wczytywanie ustawień…','notice'));
     this.error=this.el('p','','error');main.append(this.error);
     const nav=this.el('div');nav.setAttribute('role','tablist');main.append(nav);
-    this.tab='config';this.tabButtons={};this.groups={config:[],phones:[],history:[]};
-    for(const [key,label] of [['config','Konfiguracja'],['phones','Telefony'],['history','Historia']]){
+    this.tab='config';this.tabButtons={};this.groups={config:[],phones:[],history:[],map:[]};
+    for(const [key,label] of [['config','Konfiguracja'],['phones','Telefony'],['history','Historia'],['map','Mapa']]){
       const b=this.button(label,()=>this.showTab(key));b.setAttribute('role','tab');nav.append(b);this.tabButtons[key]=b;
     }
     const settings=this.el('section');main.append(settings);this.groups.config.push(settings);settings.append(this.el('h2','Konfiguracja'));
@@ -99,14 +99,96 @@ class SmartGatePanel extends HTMLElement {
     for(const [k,l] of [['','Wszystkie'],['gate','Brama'],['lock','Blokady'],['bluetooth','Bluetooth'],['decision','Decyzje'],['error','Błędy'],['admin','Administracja']])this.historyFilters.kind.add(new Option(l,k));
     this.historyRows=this.el('div');
     history.append(this.button('Odśwież historię',()=>this.loadHistory()),this.button('Eksportuj CSV',()=>this.exportHistory()),this.button('Wyczyść historię',async()=>{if(confirm('Usunąć zapisaną historię wszystkich użytkowników?')){await this.call('clear_history');await this.loadHistory();}}),this.historyRows);
+    const mapSection=this.el('section');this.mapSection=mapSection;main.append(mapSection);this.groups.map.push(mapSection);
+    this.mapCard=null;this.mapConfigKey=null;this.mapData=null;this.mapLoad=null;
+    mapSection.append(this.el('h2','Mapa stref i użytkowników'),this.el('p','Pozycje telefonów Companion pochodzą z ich lokalizatorów HA. Ostatnie znane położenie nie musi być aktualne.','muted'));
+    const tools=this.el('div',undefined,'map-tools');
+    this.mapFocus=this.el('select');this.mapFocus.setAttribute('aria-label','Obszar mapy');
+    this.mapFocus.add(new Option('Wszystkie strefy i użytkownicy','all'));this.mapFocus.add(new Option('Okolica bramy','gate'));this.mapFocus.value='all';
+    this.mapFocus.onchange=()=>this.renderMap(true);
+    tools.append(this.mapFocus,this.button('Wyśrodkuj mapę',async()=>{await this.ensureMap();this.renderMap(true);}),this.button('Odśwież dane',async()=>{await this.refresh();await this.ensureMap();this.renderMap();}));
+    this.mapLegend=this.el('div',undefined,'map-legend');this.mapStatus=this.el('p','','muted');this.mapStatus.setAttribute('aria-live','polite');this.mapHost=this.el('div',undefined,'map-host');this.mapUsers=this.el('div',undefined,'map-users');
+    mapSection.append(tools,this.mapLegend,this.mapStatus,this.mapHost,this.el('h2','Użytkownicy'),this.mapUsers,this.el('p','Mapa tylko dla administratorów Smart Gate. Nie zapisujemy nowych tras ani współrzędnych w historii Smart Gate. Podkład mapy dostarcza OpenStreetMap.','muted'));
     this.showTab('config');
     await this.run(async()=>{const x=await this.refresh();if(!x)return;const states=this._hass.states;this.gate.add(new Option('Nie wybrano',''));for(const s of [this.sensor_1,this.sensor_2])s.add(new Option('Wybierz czujnik',''));for(const z of [this.zone,this.zone_reset,this.zone_home])z.add(new Option('Wybierz strefę',''));for(const k of Object.keys(states).sort()){const label=(states[k].attributes.friendly_name||k)+' — '+k;if(k.startsWith('button.'))this.gate.add(new Option(label,k));if(k.startsWith('zone.'))for(const z of [this.zone,this.zone_reset,this.zone_home])z.add(new Option(label,k));if(k.startsWith('binary_sensor.'))for(const s of [this.sensor_1,this.sensor_2])s.add(new Option(label,k));}this.savedBase=x.settings.base;this.base.value=x.settings.base||(location.protocol==='https:'?location.origin:'');this.updatePairHint();this.gate.value=x.settings.gate;for(const k of ['sensor_1','sensor_2','position_closed','position_middle','position_open','automation_enabled','test_mode','bt_reset_seconds','history_days','min_speed','max_accuracy','max_age'])this[k].value=String(x.settings[k]);this.zone.value=x.settings.zone;this.zone_reset.value=x.settings.zone_reset||'';this.zone_home.value=x.settings.zone_home;this.interval.value=String(x.settings.interval);});await this.run(()=>this.loadCompanions());this.timer=setInterval(()=>{if(this.isConnected)this.refresh().catch(e=>{this.error.textContent='Nie udało się odświeżyć listy: '+(e?.message||String(e));});},5000);
   }
   async showTab(key){
     this.tab=key;
+    this.main.classList.toggle('map-wide',key==='map');
+    if(key!=='map'&&this.mapCard){this.mapHost.replaceChildren();this.mapCard=null;this.mapConfigKey=null;}
     for(const [k,sections] of Object.entries(this.groups))for(const s of sections)s.hidden=k!==key;
     for(const [k,b] of Object.entries(this.tabButtons)){b.setAttribute('aria-selected',String(k===key));b.style.borderColor=k===key?'var(--primary-color)':'';b.style.fontWeight=k===key?'bold':'';}
     if(key==='history')await this.loadHistory();
+    if(key==='map'){this.renderMap();await this.ensureMap();if(this.tab==='map')this.renderMap();}
+  }
+  async ensureMap(){
+    if(customElements.get('map-card'))return true;
+    if(this.mapLoad)return this.mapLoad;
+    const section=this.mapSection;
+    this.mapStatus.textContent='Wczytywanie Map Card…';
+    const task=(async()=>{
+      let resources=[];
+      try{resources=await this._hass.callWS({type:'lovelace/resources'});}catch(e){}
+      const urls=[];
+      for(const item of Array.isArray(resources)?resources:[]){
+        try{const u=new URL(item.url,location.origin);if(u.origin===location.origin&&/^\/(hacsfiles|local)\/.+\/map-card\.js$|^\/local\/map-card\.js$/.test(u.pathname))urls.push(u.href);}catch(e){}
+      }
+      urls.push('/hacsfiles/ha-map-card/map-card.js','/hacsfiles/map-card/map-card.js','/local/map-card.js');
+      for(const url of [...new Set(urls)]){
+        if(customElements.get('map-card'))return true;
+        try{await import(url);}catch(e){}
+        if(customElements.get('map-card'))return true;
+      }
+      if(this.mapSection===section)this.mapStatus.textContent='Nie udało się wczytać Map Card. Sprawdź instalację nathan-gs/ha-map-card w HACS i zasoby pulpitu, odśwież przeglądarkę, a następnie kliknij Wyśrodkuj mapę.';
+      return false;
+    })();
+    this.mapLoad=task;
+    try{return await task;}finally{if(this.mapLoad===task)this.mapLoad=null;}
+  }
+  mapSnapshot(data){
+    const states=this._hass.states||{},validPoint=s=>s&&!['unknown','unavailable'].includes(s.state)&&Number.isFinite(s.attributes?.latitude)&&Math.abs(s.attributes.latitude)<=90&&Number.isFinite(s.attributes?.longitude)&&Math.abs(s.attributes.longitude)<=180;
+    const defs=[['zone_reset','Bezpieczeństwo / reset','#FF5252',0.12],['zone_home','Dom','#2196F3',0.20],['zone','Otwieranie bramy','#00E676',0.25]];
+    const zones=defs.map(([key,label,color,opacity])=>{const id=data.settings[key],s=states[id];return {id,label,color,opacity,valid:!!(id&&validPoint(s)&&Number.isFinite(s.attributes.radius)&&s.attributes.radius>0),radius:s?.attributes?.radius};});
+    const palette=['#FFB300','#AB81FF','#F06292','#00BCD4','#FF7043','#D4E157'];
+    const users=(data.phones||[]).map((p,i)=>{
+      const s=p.source==='companion'?states[p.tracker]:null,point=!!(p.enabled&&validPoint(s)),stamp=Date.parse(s?.last_reported||s?.last_updated||''),age=Number.isFinite(stamp)?Math.max(0,(Date.now()-stamp)/1000):null;
+      const initials=p.name.trim().split(/\s+/).slice(0,2).map(w=>Array.from(w.replace(/[^\p{L}\p{N}]/gu,''))[0]||'').join('').toUpperCase()||String(i+1);
+      return {p,s,point,stamp,age,color:palette[i%palette.length],initials};
+    });
+    return {zones,users};
+  }
+  renderMap(force=false){
+    if(this.tab!=='map'||!this.mapData||!this._hass?.user?.is_admin)return;
+    const data=this.mapData,{zones,users}=this.mapSnapshot(data);
+    this.mapLegend.replaceChildren();
+    for(const z of zones){const label=this.el('span'),dot=this.el('i',undefined,'map-dot');dot.style.background=z.color;label.append(dot,this.el('span',z.label+(z.valid?' ('+Math.round(z.radius)+' m)':' — brak strefy')));this.mapLegend.append(label);}
+    this.mapUsers.replaceChildren();
+    const markerIds=new Set(),entities=[];
+    for(const z of zones.filter(z=>z.valid)){if(markerIds.has(z.id))continue;markerIds.add(z.id);entities.push({entity:z.id,color:z.color,display:'icon',size:30,position_update_threshold:0,circle:{source:'radius',color:z.color,fill_opacity:z.opacity}});}
+    for(const u of users){
+      const {p,s,point,stamp,age,color,initials}=u,row=this.el('div',undefined,'map-user'),title=this.el('strong',p.name+(p.car?' · '+p.car:''));
+      title.style.color=color;row.append(title);
+      let desc=!p.enabled?'Użytkownik zablokowany — pozycja ukryta':p.source!=='companion'?'Smart Gate Android — aplikacja nie przekazuje jeszcze współrzędnych':!point?'Brak dostępnej pozycji GPS':age===null?'Pozycja z HA — czas aktualizacji nieznany':age>data.settings.max_age?'Ostatnie znane położenie — dane nieaktualne':'Ostatnia pozycja z HA';
+      row.append(this.el('p',desc,'muted'));
+      if(point){if(Number.isFinite(stamp))row.append(this.el('p','Aktualizacja encji: '+new Date(stamp).toLocaleString('pl-PL'),'muted'));const accuracy=s.attributes.gps_accuracy;const speed=s.attributes.speed;const bt=p.report?.bluetooth_connected;row.append(this.el('p','GPS: '+(Number.isFinite(accuracy)&&accuracy>=0?Math.round(accuracy)+' m':'—')+' • Prędkość: '+(Number.isFinite(speed)&&speed>=0?(speed*3.6).toFixed(1)+' km/h':'—')+' • BT: '+(bt===true?'połączony':bt===false?'rozłączony':'brak danych'),'muted'));
+        if(!markerIds.has(p.tracker)){markerIds.add(p.tracker);entities.push({entity:p.tracker,color,label:initials,display:'marker',size:38,position_update_threshold:0,tap_action:{action:'none'}});}
+      }
+      this.mapUsers.append(row);
+    }
+    if(!users.length)this.mapUsers.append(this.el('p','Nie dodano użytkowników.','muted'));
+    if(!customElements.get('map-card'))return;
+    if(!entities.length){this.mapHost.replaceChildren();this.mapCard=null;this.mapConfigKey=null;this.mapStatus.textContent='Brak stref i dostępnych lokalizacji. Zapisz ustawienia w zakładce Konfiguracja.';return;}
+    const focus=zones.find(z=>z.valid&&z.id===data.settings.zone);
+    const config={type:'custom:map-card',theme_mode:'auto',card_size:Math.max(8,Math.min(18,Math.floor((window.innerHeight-200)/50))),zoom:17,cluster_markers:false,entities};
+    if(this.mapFocus.value==='gate'&&focus)config.focus_entity=focus.id;
+    const key=JSON.stringify(config);
+    try{
+      if(!this.mapCard||key!==this.mapConfigKey||force){
+        this.mapHost.replaceChildren();this.mapCard=null;this.mapConfigKey=null;
+        const card=document.createElement('map-card');card.setConfig(config);card.hass=this._hass;this.mapHost.append(card);this.mapCard=card;this.mapConfigKey=key;
+      }else this.mapCard.hass=this._hass;
+      this.mapStatus.textContent='Strefy: '+zones.filter(z=>z.valid).length+' / 3 • Użytkownicy z pozycją: '+users.filter(u=>u.point).length+' / '+users.length+' • Odświeżanie listy co 5 s';
+    }catch(e){this.mapStatus.textContent='Błąd mapy: '+(e?.message||String(e));this.mapCard=null;this.mapConfigKey=null;this.mapHost.replaceChildren();}
   }
   async loadHistory(){
     this.historyData=await this.call('history');
@@ -227,7 +309,7 @@ class SmartGatePanel extends HTMLElement {
       this.pendingList.append(row);
     }
   }
-  async refresh(){if(this._busy)return;this._busy=true;try{const activeAtStart=this.activeInvite;const x=await this.call('list');this.modeNotice.textContent=(x.settings.automation_enabled?'AUTOMATYKA WŁĄCZONA':'AUTOMATYKA WYŁĄCZONA')+' • '+(x.settings.test_mode?'TRYB TESTOWY':'TRYB RZECZYWISTY (Companion)');this.gateInfo.textContent='Stan: '+({closed:'zamknięta',opening:'prawdopodobnie otwiera się',open:'otwarta',closing:'prawdopodobnie zamyka się',unknown:'nieznany',unavailable:'niedostępna'}[x.gate_status]||'nieznany')+' • Blokada globalna: '+(x.guard?.phase||'nieaktywna');this.renderPending(x.pending||[],activeAtStart);this.list.replaceChildren();if(!x.phones.length)this.list.append(this.el('p','Brak telefonów.','muted'));const status=v=>v===true?'tak':v===false?'nie':'brak danych';for(const p of x.phones){const row=this.el('div',undefined,'phone');row.append(this.el('strong',p.name+(p.car?' · '+p.car:'')),this.el('p',!p.enabled?'Zablokowany':p.online?'Dane aktualne':'Brak aktualnych danych','muted'));row.append(this.el('p',(p.source==='companion'?'HA Companion':'Smart Gate Android')+' • '+(p.locked?'Blokada ponownego otwarcia aktywna':'Gotowy do oceny warunków')));
+  async refresh(){if(this._busy)return;this._busy=true;try{const activeAtStart=this.activeInvite;const x=await this.call('list');this.mapData=x;if(this.tab==='map')this.renderMap();this.modeNotice.textContent=(x.settings.automation_enabled?'AUTOMATYKA WŁĄCZONA':'AUTOMATYKA WYŁĄCZONA')+' • '+(x.settings.test_mode?'TRYB TESTOWY':'TRYB RZECZYWISTY (Companion)');this.gateInfo.textContent='Stan: '+({closed:'zamknięta',opening:'prawdopodobnie otwiera się',open:'otwarta',closing:'prawdopodobnie zamyka się',unknown:'nieznany',unavailable:'niedostępna'}[x.gate_status]||'nieznany')+' • Blokada globalna: '+(x.guard?.phase||'nieaktywna');this.renderPending(x.pending||[],activeAtStart);this.list.replaceChildren();if(!x.phones.length)this.list.append(this.el('p','Brak telefonów.','muted'));const status=v=>v===true?'tak':v===false?'nie':'brak danych';for(const p of x.phones){const row=this.el('div',undefined,'phone');row.append(this.el('strong',p.name+(p.car?' · '+p.car:'')),this.el('p',!p.enabled?'Zablokowany':p.online?'Dane aktualne':'Brak aktualnych danych','muted'));row.append(this.el('p',(p.source==='companion'?'HA Companion':'Smart Gate Android')+' • '+(p.locked?'Blokada ponownego otwarcia aktywna':'Gotowy do oceny warunków')));
       if(p.diagnostics){row.append(this.el('p',p.diagnostics.reason));const names={gps_fresh:'Świeży GPS',gps_accurate:'Dokładny GPS',bluetooth:'Bluetooth',moving:'Prędkość',near_gate:'Strefa bramy',gate_closed:'Brama zamknięta',unlocked:'Brak blokady',zones_valid:'Strefy skonfigurowane'};row.append(this.el('p',Object.entries(p.diagnostics.checks||{}).map(([k,v])=>(v?'✓ ':'✗ ')+(names[k]||k)).join(' • '),'muted'));}
       if(p.last_simulated_open)row.append(this.el('p','Ostatnia symulacja otwarcia: '+new Date(p.last_simulated_open*1000).toLocaleString('pl-PL')));
       if(p.report)row.append(this.el('p','Bluetooth: '+status(p.report.bluetooth_connected)+' • Brama: '+status(p.report.near_gate)+' • Bezpieczeństwo: '+status(p.report.near_reset)+' • Dom: '+status(p.report.near_home)+' • Ruch: '+status(p.report.moving)));row.append(this.button('Edytuj nazwę i samochód',async()=>{const display_name=prompt('Nazwa użytkownika',p.name);if(display_name===null)return;const car=prompt('Nazwa samochodu (opcjonalnie)',p.car||'');if(car===null)return;await this.call('phone_details',{name:p.id,display_name,car});await this.refresh();}),this.button('Resetuj blokadę indywidualną',async()=>{if(confirm('Zresetować blokadę indywidualną tego telefonu?')){await this.call('reset_lock',{name:p.id});await this.refresh();}}),this.button(p.enabled?'Zablokuj':'Odblokuj',async()=>{await this.call('enable',{name:p.id,enabled:!p.enabled});await this.refresh();}),this.button('Usuń',async()=>{if(confirm('Usunąć telefon i unieważnić jego klucz?')){await this.call('remove',{name:p.id});await this.refresh();}}));this.list.append(row);}return x;}finally{this._busy=false;}}
