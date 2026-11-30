@@ -1,4 +1,6 @@
-# Smart Gate 1.0.2
+# Smart Gate 1.0.3
+
+Wersja 1.0.3: na Androidzie dodatkowy skrót do Chrome przez Intent URI obsługiwany przez HA Companion. Przekazuje wyłącznie adres panelu HTTPS, bez kodu i tokenów; może wymagać zalogowania oraz ponownego wyświetlenia istniejącego zaproszenia. Jeśli system nie otworzy Chrome, można skopiować adres panelu i otworzyć go ręcznie. Nie zmienia sposobu parowania ani sterowania bramą.
 
 Wersja 1.0.2: udostępnianie zaproszeń przez systemowe menu, karta PNG z kodem QR, kopiowanie tekstu i obrazu, link do APK wybierany z publicznych wydań Androida. Karta powstaje lokalnie w przeglądarce. Przy braku obsługi Web Share API użyj kopiowania lub pobrania; komunikator może pominąć tekst lub załącznik. Przy niedostępnym GitHub API link wraca do znanego APK 1.0.0 z ostrzeżeniem. Nie publikuj jednorazowych zaproszeń na grupie, ponieważ każdy odbiorca może wykorzystać kod. Android pozostaje bez zmian.
 
