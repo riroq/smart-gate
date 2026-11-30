@@ -17,4 +17,4 @@ class PhoneBinary(PhoneEntity, BinarySensorEntity):
         return BinarySensorDeviceClass.CONNECTIVITY if self.key in ("online", "bluetooth_connected") else None
 
 async def async_setup_entry(hass, entry, async_add_entities):
-    setup_entities(hass, entry, async_add_entities, lambda m,i: [PhoneBinary(m,i,k,n) for k,n in [("online","Łączność"),("enabled","Dostęp aktywny"),("locked","Blokada ponownego otwarcia (symulacja)"),("bluetooth_connected","Bluetooth samochodu"),("near_gate","W pobliżu bramy"),("moving","Pojazd w ruchu"),("near_reset","W strefie bezpieczeństwa"),("near_home","W strefie domu")]])
+    setup_entities(hass, entry, async_add_entities, lambda m,i: [PhoneBinary(m,i,k,n) for k,n in [("online","Łączność"),("enabled","Dostęp aktywny"),("locked","Blokada ponownego otwarcia"),("bluetooth_connected","Bluetooth samochodu"),("near_gate","W pobliżu bramy"),("moving","Pojazd w ruchu"),("near_reset","W strefie bezpieczeństwa"),("near_home","W strefie domu")]])
