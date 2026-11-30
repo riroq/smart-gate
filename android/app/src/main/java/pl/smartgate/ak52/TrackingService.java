@@ -62,7 +62,7 @@ public final class TrackingService extends Service implements LocationListener {
         PendingIntent open=PendingIntent.getActivity(this,1,new Intent(this,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),flags);
         PendingIntent stop=PendingIntent.getService(this,2,new Intent(this,TrackingService.class).setAction(STOP),flags);
         return new Notification.Builder(this,CHANNEL).setSmallIcon(android.R.drawable.ic_menu_mylocation)
-            .setContentTitle("Smart Gate AK 52 — tryb testowy").setContentText(message)
+            .setContentTitle("Smart Gate AK 52").setContentText(message)
             .setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true).setCategory(Notification.CATEGORY_SERVICE)
             .addAction(new Notification.Action.Builder(null,"Zatrzymaj",stop).build()).build();
     }

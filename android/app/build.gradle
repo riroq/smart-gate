@@ -6,8 +6,8 @@ android {
         applicationId 'pl.smartgate.ak52'
         minSdk 26
         targetSdk 35
-        versionCode 23
-        versionName '0.2.3'
+        versionCode 100
+        versionName '1.0.0'
     }
     signingConfigs {
         if (System.getenv('SG_KEYSTORE')) {

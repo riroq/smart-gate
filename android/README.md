@@ -1,3 +1,8 @@
+# Smart Gate AK 52 Android 1.0.0
+
+Wymaga integracji HA 1.0.0 (status API 4). Raporty aplikacji mogą uruchamiać fizyczne otwieranie po zatwierdzeniu automatyki przez administratora. Nie ma bezpośredniego przycisku otwarcia ani trybu symulacji. Aktualizuj podpisany APK bez odinstalowania i bez ponownego parowania. Po aktualizacji HA włącz automatykę dopiero po sprawdzeniu czujników, fotokomórek, napędu, stref i wyłączeniu starej automatyzacji. Pierwsze przejazdy nadzoruj. W razie problemu zatrzymaj automatykę w HA. Android może opóźniać lub zatrzymać pracę w tle; nie gwarantujemy częstotliwości GPS i nie wykonano fizycznych testów napędu.
+
+## Historia wersji 0.x (archiwum)
 # Smart Gate AK 52 Android 0.2.0 — wersja testowa
 
 Aplikacja Android (8.0+, Java, SDK 35), niezależna od HA Companion. Współpracuje z protokołem 2 integracji Smart Gate 0.5.6; nie ma dostępu do konta HA i nie wysyła poleceń otwarcia.

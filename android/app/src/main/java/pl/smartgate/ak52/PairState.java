@@ -28,7 +28,7 @@ final class PairState {
             case ACTIVE -> "Telefon sparowany — dostęp aktywny";
             case BLOCKED -> "Telefon zablokowany przez administratora";
             case OFFLINE -> "Parowanie zapisane — brak potwierdzenia serwera";
-            case UPDATE_REQUIRED -> "Zaktualizuj integrację HA do 0.5.6";
+            case UPDATE_REQUIRED -> "Zaktualizuj integrację HA do 1.0.0";
             case INVALID -> "Parowanie unieważnione";
             default -> "Sprawdzanie parowania…";
         };
@@ -46,7 +46,7 @@ final class PairState {
         try{
             Api.Reply r=Api.post(c.base,"status",c,null);
             result=classify(r.status,r.error(),r.json.optString("pairing",""));
-            if(result==State.ACTIVE){if(r.json.optInt("api_version",0)<3)result=State.UPDATE_REQUIRED;else payload=r.json;}
+            if(result==State.ACTIVE){if(r.json.optInt("api_version",0)<4)result=State.UPDATE_REQUIRED;else payload=r.json;}
         }catch(Exception e){result=State.OFFLINE;}
         synchronized(PairState.class){
             try{
@@ -65,8 +65,8 @@ final class PairState {
                     if(had){
                         String oldGate=old.optString("gate_status"),newGate=payload.optString("gate_status");
                         if(!oldGate.equals(newGate)&&(newGate.equals("open")||newGate.equals("closed")))notifyEvent(context,"Stan bramy",gateLabel(newGate),56);
-                        double before=old.optDouble("last_simulated_open",0),after=payload.optDouble("last_simulated_open",0);
-                        if(after>before&&after>0)notifyEvent(context,"Smart Gate — test","Integracja zasymulowała otwarcie bramy.",57);
+                        double before=old.optDouble("last_open_command",0),after=payload.optDouble("last_open_command",0);
+                        if(after>before&&after>0)notifyEvent(context,"Smart Gate","Integracja wysłała impuls otwierający.",57);
                     }
                 }else{snapshot=new JSONObject();snapshotAt=-1;snapshotWall=0;}
                 if(previous!=result){Diagnostics.add(label(result));if(previous==State.ACTIVE&&result==State.OFFLINE)notifyEvent(context,"Smart Gate","Utracono połączenie z serwerem.",58);}

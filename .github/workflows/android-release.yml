@@ -6,6 +6,7 @@ on:
     paths:
       - 'android/app/build.gradle'
       - '.github/workflows/android-release.yml'
+      - 'custom_components/smart_gate/manifest.json'
 concurrency:
   group: smart-gate-android-release-main
   cancel-in-progress: false
@@ -84,4 +85,27 @@ jobs:
           TAG="android-v$VERSION"
           APK="Smart-Gate-AK52-$VERSION.apk"
           cp android/app/build/outputs/apk/release/app-release.apk "$APK"
-          gh release create "$TAG" "$APK" --target "$GITHUB_SHA" --title "Smart Gate Android $VERSION" --notes "Podpisana wersja Android. Wymaga integracji Smart Gate 0.5.6 lub nowszej. Sterowanie z aplikacji pozostaje testowe." --prerelease
+          gh release create "$TAG" "$APK" --target "$GITHUB_SHA" --title "Smart Gate Android $VERSION" --notes "Podpisana wersja Android. Wymaga integracji Smart Gate 1.0.0 lub nowszej. Rzeczywiste otwieranie po włączeniu automatyki w HA." --prerelease
+  publish-ha:
+    needs: [preflight, publish]
+    if: always() && github.ref == 'refs/heads/main' && needs.preflight.result == 'success' && (needs.publish.result == 'success' || needs.publish.result == 'skipped')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Publish stable HA integration release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          VERSION=$(python3 -c 'import json; print(json.load(open("custom_components/smart_gate/manifest.json"))["version"])')
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          TAG="v$VERSION"
+          TAGS=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[].tag_name')
+          if grep -Fxq "$TAG" <<< "$TAGS"; then
+            echo "HA release $TAG already exists"
+          else
+            gh release create "$TAG" --target "$GITHUB_SHA" --title "Smart Gate HA $VERSION" --notes "Integracja Home Assistant. Po aktualizacji z 0.x automatyka wymaga ponownego zatwierdzenia. Przed włączeniem sprawdź zabezpieczenia napędu, czujniki, strefy i zaufanie do telefonów." --latest
+          fi

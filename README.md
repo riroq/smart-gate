@@ -1,3 +1,24 @@
+# Smart Gate 1.0.0
+
+Integracja Home Assistant do automatycznego otwierania bramy z HA Companion i Smart Gate AK 52 Android. Brak trybu symulacji. Domyślnie automatyka jest wyłączona. Aktualizacja z 0.x zachowuje parowania, konfigurację, historię i blokadę globalną, ale wyłącza automatykę i ustawia blokady indywidualne do ponownego zatwierdzenia.
+
+## Uruchomienie
+1. Zrób kopię HA i zaktualizuj integrację w HACS. Uruchom ponownie HA.
+2. Zaktualizuj podpisaną aplikację do 1.0.0. Nie usuwaj parowania ani plików .storage/smart_gate i .storage/smart_gate_key.
+3. Wyłącz starą automatyzację sterującą bramą. Sprawdź fizyczne zabezpieczenia napędu (fotokomórki, wykrywanie przeszkód), przycisk impulsowy i oba czujniki pozycji oraz strefy. Upewnij się, że wszystkie odblokowane telefony są zaufane.
+4. Przy nieruchomej, całkowicie zamkniętej bramie włącz automatykę w panelu HA i potwierdź warunki. Pierwsze przejazdy wykonaj pod nadzorem. W razie problemu wyłącz automatykę w HA.
+5. Sprawdź historię, stan blokad i diagnostykę. Integracja nie steruje zamykaniem i nie zastępuje zabezpieczeń napędu. Nie koordynuje innych pilotów ani automatyzacji.
+
+## Model zaufania i prywatność
+Telefon przesyła przez HTTPS tylko strefy, stan Bluetooth, prędkość i jakość/wiek GPS; nie przesyła współrzędnych. Klucz telefonu jest poświadczeniem zaufanego urządzenia, nie dowodem prawdziwości GPS/Bluetooth. Posiadacz klucza może sfabrykować raport; blokuj lub usuwaj utracone urządzenia i nie udostępniaj kluczy. Zabezpiecz dostęp z Internetu. Serwer ocenia raport, rezerwuje pojedynczy impuls przed wywołaniem przycisku i ponownie sprawdza świeżość, czujniki i dostępność. Nie ponawia automatycznie niepotwierdzonego impulsu. Brak testów na fizycznym napędzie – wydanie 1.0.0 nie stanowi certyfikacji bezpieczeństwa.
+
+## Instalacja przez HACS
+Dodaj https://github.com/riroq/smart-gate w kategorii Integration. Wybierz wydanie HA v1.0.0. Nie wybieraj wydania Android. Zrestartuj HA. Android pobierz z oddzielnego wydania android-v1.0.0; używa tego samego klucza podpisu.
+
+## Dokumentacja protokołu
+Zachowano format raportów v2 i istniejące poświadczenia. Status API 4 dodaje ostatni faktycznie wysłany impuls (last_open_command) i informację app_can_actuate. Pole test_mode=false pozostaje wyłącznie dla zgodności starszych klientów. Pole app_can_actuate oznacza globalną zgodę na ocenę raportów, nie bezpośrednie polecenie z telefonu.
+
+## Historia wersji 0.x (archiwum)
 # Smart Gate 0.5.7 — wersja do testów
 
 Integracja Home Assistant do automatycznego otwierania bramy. Domyślnie automatyka jest wyłączona, a tryb testowy nie wysyła impulsów. Nie uruchamiaj trybu rzeczywistego bez sprawdzenia czujników, napędu i wyłączenia starej automatyzacji.

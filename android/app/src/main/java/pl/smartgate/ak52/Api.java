@@ -52,7 +52,7 @@ final class Api {
     }
     static final class Config {
         final String session,revision,gateStatus;final int interval;final double minSpeed,maxAge,maxAccuracy,serverTime;
-        final long anchor;final boolean testMode;
+        final long anchor;
         final double[][] zones=new double[3][3];
         Config(JSONObject j) throws Exception{
             if(j.getInt("protocol")!=2)throw new IOException("Unsupported protocol");
@@ -63,7 +63,7 @@ final class Api {
             minSpeed=t.getDouble("min_speed");maxAge=t.getDouble("max_age");maxAccuracy=t.getDouble("max_accuracy");
             if(!(minSpeed>0&&minSpeed<=50&&maxAge>=1&&maxAge<=60&&maxAccuracy>=1&&maxAccuracy<=100))throw new IOException("Invalid thresholds");
             serverTime=j.getDouble("server_time");if(!Double.isFinite(serverTime)||serverTime<0||serverTime>1e12)throw new IOException("Invalid clock");
-            anchor=SystemClock.elapsedRealtime();testMode=j.getBoolean("test_mode");gateStatus=j.optString("gate_status","unknown");
+            anchor=SystemClock.elapsedRealtime();gateStatus=j.optString("gate_status","unknown");
             JSONObject z=j.getJSONObject("geofences");String[] names={"gate","reset","home"};
             for(int i=0;i<3;i++){
                 JSONObject p=z.optJSONObject(names[i]);

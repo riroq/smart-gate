@@ -2,10 +2,28 @@
 DEFAULTS = {
     "sensor_1": "", "sensor_2": "", "position_closed": "off/off",
     "position_middle": "off/on", "position_open": "on/on",
-    "automation_enabled": False, "test_mode": True,
+    "automation_enabled": False,
     "bt_reset_seconds": 120, "history_days": 30,
 }
 PAIRS = {"off/off", "off/on", "on/off", "on/on"}
+
+def migrate_live_settings(settings, phones):
+    """Legacy simulation/Companion-only settings must never arm physical control."""
+    if settings.pop("test_mode", None) is None:
+        return False
+    settings["automation_enabled"] = False
+    for phone in phones.values():
+        phone["locked"] = True
+    return True
+
+def impulse_ready(target, state, position, pending_samples, gps_age, elapsed, max_age):
+    """Recheck immediately before dispatch, after the durable reservation."""
+    return (isinstance(target, str) and target.startswith("button.")
+            and state not in (None, "unknown", "unavailable")
+            and position == "closed" and not pending_samples
+            and gps_age is not None and 0 <= gps_age and 0 <= elapsed
+            and gps_age + elapsed <= max_age)
+
 
 def valid_mapping(settings):
     values = [settings.get("position_" + p) for p in ("closed", "middle", "open")]
