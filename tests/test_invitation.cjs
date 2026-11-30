@@ -3,9 +3,9 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const vm=require('node:vm');
 const source=fs.readFileSync('custom_components/smart_gate/frontend/panel.js','utf8');
-const ctx=vm.createContext({HTMLElement:class{},customElements:{get:()=>true,define:()=>{}},Date});
-vm.runInContext(source+'\nthis.helpers={sgLatestApk,sgInvitationText,sgWrap,SmartGatePanel};',ctx);
-const {sgLatestApk,sgInvitationText,sgWrap,SmartGatePanel}=ctx.helpers;
+const ctx=vm.createContext({HTMLElement:class{},customElements:{get:()=>true,define:()=>{}},Date,URL});
+vm.runInContext(source+'\nthis.helpers={sgLatestApk,sgInvitationText,sgWrap,SmartGatePanel,sgBrowserLink};',ctx);
+const {sgLatestApk,sgInvitationText,sgWrap,SmartGatePanel,sgBrowserLink}=ctx.helpers;
 const apk=v=>'https://github.com/riroq/smart-gate/releases/download/android-v'+v+'/Smart-Gate-AK52-'+v+'.apk';
 const release=v=>({tag_name:'android-v'+v,assets:[{name:'Smart-Gate-AK52-'+v+'.apk',browser_download_url:apk(v),size:123}]});
 test('selects newest numeric Android release, not HA or draft',()=>{
@@ -29,4 +29,11 @@ test('expired or revoked exports are blocked',()=>{
   const fresh={id:'a',x:{expires_at:Date.now()/1000+600}};
   assert.throws(()=>SmartGatePanel.prototype.requireInvitation.call({inviteExport:fresh,activeInvite:'b'},fresh));
   assert.doesNotThrow(()=>SmartGatePanel.prototype.requireInvitation.call({inviteExport:fresh,activeInvite:'a'},fresh));
+});
+
+test('Chrome fallback contains only fixed panel URL, not pairing data',()=>{
+  const result=sgBrowserLink('https://ha.example.pl:8123');
+  assert.equal(result.page,'https://ha.example.pl:8123/smart-gate');
+  assert.equal(result.intent,'intent://ha.example.pl:8123/smart-gate#Intent;scheme=https;action=android.intent.action.VIEW;package=com.android.chrome;end');
+  for(const base of ['http://ha.example.pl','https://user:pass@ha.example.pl','https://ha.example.pl/?code=123456','https://ha.example.pl/#secret','https://ha.example.pl/other'])assert.throws(()=>sgBrowserLink(base));
 });
