@@ -96,8 +96,11 @@ public final class MainActivity extends Activity {
             note(permissions,"Włącz Smart Gate AK 52 na liście autostartu w tle. Jeśli ekran nie otworzy się bezpośrednio: Ustawienia → Aplikacje → Autostart w tle (lub Aplikacje → Uprawnienia → Autostart w tle). Ustaw baterię na Bez ograniczeń. System nie udostępnia wiarygodnego odczytu przełącznika HyperOS.");
         }
         boot=option(permissions,"Uruchamiaj po restarcie telefonu","boot",false,()->{if(options.get("boot",false)&&!Permissions.background(this))backgroundPermission();});
-        events=option(permissions,"Powiadomienia o stanie bramy, symulacji i utracie połączenia","events",false,()->{});
         light=option(permissions,"Jasny motyw","light",false,this::recreate);
+        LinearLayout notifications=card(settings,"Powiadomienia");
+        events=option(notifications,"Powiadomienia o stanie bramy, symulacji i utracie połączenia","events",false,()->{});
+        note(notifications,"Android wymaga powiadomienia usługi działającej w tle. Jeśli przeszkadza Ci jego stała obecność, w ustawieniach systemowych wyłącz tylko kategorię „Smart Gate — udostępnianie”. Nie zatrzymuje to udostępniania. Nie wyłączaj wszystkich powiadomień aplikacji, jeśli chcesz otrzymywać ostrzeżenia o awariach i aktualizacjach. System może nadal pokazywać informację o działających usługach.");
+        notifications.addView(button("Ustawienia stałego powiadomienia",this::openTrackingNotificationSettings));
         LinearLayout updates=card(settings,"Aktualizacje aplikacji");
         autoUpdates=option(updates,"Sprawdzaj automatycznie (około raz dziennie)","auto_updates",true,()->Updates.schedule(this));
         autoDownload=option(updates,"Pobieraj automatycznie","auto_download",false,()->Updates.schedule(this));
@@ -132,7 +135,7 @@ public final class MainActivity extends Activity {
     private EditText input(String hint,int type){EditText e=new EditText(this);e.setTextColor(INK);e.setHintTextColor(MUTED);e.setHint(hint);e.setInputType(type);e.setSingleLine(true);e.setSaveEnabled(false);return e;}
     private Button button(String s,Runnable action){Button b=new Button(this);b.setText(s);b.setTextColor(INK);b.setAllCaps(false);b.setBackgroundTintList(android.content.res.ColorStateList.valueOf(BG));b.setOnClickListener(v->action.run());return b;}
     private CheckBox option(LinearLayout p,String title,String key,boolean def,Runnable changed){CheckBox b=new CheckBox(this);b.setText(title);b.setTextColor(INK);b.setChecked(options.get(key,def));p.addView(b);b.setOnCheckedChangeListener((v,yes)->{options.set(key,yes);changed.run();});return b;}
-    private String appVersion(){try{return getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(Exception e){return "0.2.2";}}
+    private String appVersion(){try{return getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(Exception e){return "0.2.3";}}
     private boolean isXiaomi(){String vendor=(Build.MANUFACTURER+" "+Build.BRAND).toLowerCase(Locale.ROOT);return vendor.contains("xiaomi")||vendor.contains("redmi")||vendor.contains("poco")||vendor.contains("blackshark");}
     private boolean tryOpen(Intent i){try{startActivity(i);return true;}catch(ActivityNotFoundException|SecurityException e){return false;}}
     private void openXiaomiAutostart(){
@@ -140,6 +143,20 @@ public final class MainActivity extends Activity {
         if(tryOpen(direct))return;
         if(tryOpen(new Intent("miui.intent.action.OP_AUTO_START").setPackage("com.miui.securitycenter")))return;
         new AlertDialog.Builder(this).setTitle("Autostart w tle — HyperOS").setMessage("Ten telefon nie udostępnia bezpośredniego skrótu. W ustawieniach wybierz Aplikacje → Autostart w tle (lub Uprawnienia → Autostart w tle) i włącz Smart Gate AK 52.").setPositiveButton("Otwórz ustawienia aplikacji systemu",(d,w)->{if(!tryOpen(new Intent(Settings.ACTION_APPLICATION_SETTINGS)))tryOpen(new Intent(Settings.ACTION_SETTINGS));}).setNegativeButton("Anuluj",null).show();
+    }
+    private void openTrackingNotificationSettings(){
+        try{
+            TrackingService.ensureNotificationChannel(this);
+            Intent channel=new Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE,getPackageName())
+                .putExtra(Settings.EXTRA_CHANNEL_ID,TrackingService.CHANNEL);
+            if(tryOpen(channel))return;
+        }catch(Exception ignored){}
+        new AlertDialog.Builder(this).setTitle("Stałe powiadomienie")
+            .setMessage("System nie otworzył ustawień tej kategorii bezpośrednio. W ustawieniach powiadomień Smart Gate wybierz kategorię „Smart Gate — udostępnianie” i wyłącz tylko ją. Jeśli system nie pokazuje kategorii, przytrzymaj stałe powiadomienie i przejdź do jego ustawień.")
+            .setPositiveButton("Ustawienia powiadomień",(d,w)->{
+                if(!tryOpen(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE,getPackageName())))openAppSettings();
+            }).setNegativeButton("Anuluj",null).show();
     }
     private void openAppSettings(){startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+getPackageName())));}
     @Override protected void onResume(){super.onResume();resumed=true;render();poll(true);handler.removeCallbacks(ticker);handler.post(ticker);if(options.wanted()&&!TrackingService.running&&vault.has()&&Permissions.ready(this)&&Permissions.background(this)&&!vault.car().isEmpty()&&Permissions.locationOn(this)&&Permissions.bluetoothOn(this))launchService();}

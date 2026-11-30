@@ -50,3 +50,7 @@ Zmiana android/app/build.gradle na main (lub zmiana workflow publikacji) urucham
 ### Android 0.2.2
 
 Lista wymaganych ustawień na ekranie głównym, komunikaty i skróty do konfiguracji, niezależne blokady, aktualizacja na ekranie głównym, zmiana samochodów bez ręcznego restartu, ostrzeżenia o zatrzymaniu i brakujących uprawnieniach. Kontrola działania jest okresowa i zależy od Androida; wymuszone zatrzymanie aplikacji lub brak powiadomień może uniemożliwić ostrzeżenie. Integracja 0.5.7 dodaje walidację stref i odliczanie z HA. Aplikacja nadal wyłącznie testowa, bez trwałej lokalnej historii.
+
+### Android 0.2.3
+
+Sekcja Powiadomienia zawiera objaśnienie stałego powiadomienia i skrót do ustawień systemowego kanału `smart_gate_tracking`. Użytkownik sam wybiera jego widoczność, bez zmiany działania usługi lub innych kanałów. W razie braku bezpośredniego ekranu aplikacja pokazuje instrukcję i skrót do powiadomień aplikacji. Integracja HA 0.5.7 pozostaje bez zmian.

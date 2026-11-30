@@ -10,7 +10,11 @@ import java.util.concurrent.*;
 
 public final class TrackingService extends Service implements LocationListener {
     static final String STOP="pl.smartgate.ak52.STOP";
-    private static final String CHANNEL="smart_gate_tracking";
+    static final String CHANNEL="smart_gate_tracking";
+    static void ensureNotificationChannel(Context c){
+        NotificationManager nm=c.getSystemService(NotificationManager.class);
+        nm.createNotificationChannel(new NotificationChannel(CHANNEL,"Smart Gate — udostępnianie",NotificationManager.IMPORTANCE_LOW));
+    }
     private static final int NOTIFICATION=52;
     static volatile boolean running=false;
     static volatile String status="Udostępnianie zatrzymane";
@@ -39,8 +43,7 @@ public final class TrackingService extends Service implements LocationListener {
         if(!options.wanted()){stopSelf();return START_NOT_STICKY;}
         if(!Permissions.ready(this)||!Permissions.background(this)){finish("Brak wymaganych uprawnień");return START_NOT_STICKY;}
         try{
-            NotificationManager nm=getSystemService(NotificationManager.class);
-            nm.createNotificationChannel(new NotificationChannel(CHANNEL,"Smart Gate — udostępnianie",NotificationManager.IMPORTANCE_LOW));
+            ensureNotificationChannel(this);
             Notification n=notification("Uruchamianie udostępniania");
             if(Build.VERSION.SDK_INT>=29)startForeground(NOTIFICATION,n,ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION|ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE);
             else startForeground(NOTIFICATION,n);
