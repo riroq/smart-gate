@@ -1,4 +1,4 @@
-"""Pure, non-actuating decision logic for Smart Gate test mode."""
+"""Pure, non-actuating decision logic for Smart Gate."""
 import math
 import re
 
@@ -46,7 +46,7 @@ def evaluate(p, data, elapsed, settings, gate_state, now, timer):
     """Return updated lock, disconnect timer, and a diagnostic; NEVER actuate."""
     blocked = bool(p.get("locked", True))
     def result(reason, checks=None, event=False, next_timer=None):
-        return blocked, next_timer, {"reason": reason, "checks": checks or {}, "simulated_open": event}
+        return blocked, next_timer, {"reason": reason, "checks": checks or {}, "open_requested": event}
     if not p.get("enabled"):
         return result("Dostęp zablokowany")
     if not data or elapsed < 0:
@@ -81,5 +81,5 @@ def evaluate(p, data, elapsed, settings, gate_state, now, timer):
         if settings.get("global_blocked", False):
             return result("Blokada globalna aktywna", checks)
         blocked = True
-        return result("Symulacja: brama zostałaby otwarta", checks, event=True)
+        return result("Warunki spełnione – żądanie pojedynczego impulsu", checks, event=True)
     return result("Blokada ponownego otwarcia aktywna" if blocked else "Oczekiwanie na spełnienie warunków", checks)

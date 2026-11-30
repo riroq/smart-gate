@@ -66,12 +66,12 @@ public final class MainActivity extends Activity {
         gateStatus=text("Brak aktualnych danych",21,INK,true);gateStatus.setGravity(Gravity.CENTER);state.addView(gateStatus);
         connection=text("",15,MUTED,false);connection.setGravity(Gravity.CENTER);state.addView(connection);
         details=text("",15,INK,false);state.addView(details);
-        LinearLayout automatic=card(home,"Automatyka — tryb testowy");
-        note(automatic,"Aplikacja nie może fizycznie otworzyć bramy. Możesz sprawdzać raporty i symulacje.");
+        LinearLayout automatic=card(home,"Automatyka");
+        note(automatic,"Udostępnianie danych pozwala integracji HA automatycznie otworzyć bramę po spełnieniu warunków. Zatrzymanie udostępniania wstrzymuje nowe raporty.");
         automationStatus=text("",16,INK,true);automatic.addView(automationStatus);
         consent=new CheckBox(this);consent.setTextColor(INK);consent.setText("Zgadzam się na raportowanie stref, Bluetooth, prędkości i jakości GPS do administratora. Dokładne współrzędne pozostają w telefonie.");consent.setChecked(options.get("consent",false));automatic.addView(consent);
         consent.setOnCheckedChangeListener((v,yes)->{if(!refreshingControls){if(!yes){options.forget();stopTracking();}else options.set("consent",true);render();}});
-        startButton=button("Włącz automatykę testową",this::startTracking);automatic.addView(startButton);
+        startButton=button("Włącz automatykę",this::startTracking);automatic.addView(startButton);
         stopButton=button("Wyłącz udostępnianie",this::stopTracking);automatic.addView(stopButton);
         automatic.addView(button("Konfiguracja telefonu",()->showTab(1)));
 
@@ -98,7 +98,7 @@ public final class MainActivity extends Activity {
         boot=option(permissions,"Uruchamiaj po restarcie telefonu","boot",false,()->{if(options.get("boot",false)&&!Permissions.background(this))backgroundPermission();});
         light=option(permissions,"Jasny motyw","light",false,this::recreate);
         LinearLayout notifications=card(settings,"Powiadomienia");
-        events=option(notifications,"Powiadomienia o stanie bramy, symulacji i utracie połączenia","events",false,()->{});
+        events=option(notifications,"Powiadomienia o stanie bramy, impulsie otwierającym i utracie połączenia","events",false,()->{});
         note(notifications,"Android wymaga powiadomienia usługi działającej w tle. Jeśli przeszkadza Ci jego stała obecność, w ustawieniach systemowych wyłącz tylko kategorię „Smart Gate — udostępnianie”. Nie zatrzymuje to udostępniania. Nie wyłączaj wszystkich powiadomień aplikacji, jeśli chcesz otrzymywać ostrzeżenia o awariach i aktualizacjach. System może nadal pokazywać informację o działających usługach.");
         notifications.addView(button("Ustawienia stałego powiadomienia",this::openTrackingNotificationSettings));
         LinearLayout updates=card(settings,"Aktualizacje aplikacji");
@@ -135,7 +135,7 @@ public final class MainActivity extends Activity {
     private EditText input(String hint,int type){EditText e=new EditText(this);e.setTextColor(INK);e.setHintTextColor(MUTED);e.setHint(hint);e.setInputType(type);e.setSingleLine(true);e.setSaveEnabled(false);return e;}
     private Button button(String s,Runnable action){Button b=new Button(this);b.setText(s);b.setTextColor(INK);b.setAllCaps(false);b.setBackgroundTintList(android.content.res.ColorStateList.valueOf(BG));b.setOnClickListener(v->action.run());return b;}
     private CheckBox option(LinearLayout p,String title,String key,boolean def,Runnable changed){CheckBox b=new CheckBox(this);b.setText(title);b.setTextColor(INK);b.setChecked(options.get(key,def));p.addView(b);b.setOnCheckedChangeListener((v,yes)->{options.set(key,yes);changed.run();});return b;}
-    private String appVersion(){try{return getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(Exception e){return "0.2.3";}}
+    private String appVersion(){try{return getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(Exception e){return "1.0.0";}}
     private boolean isXiaomi(){String vendor=(Build.MANUFACTURER+" "+Build.BRAND).toLowerCase(Locale.ROOT);return vendor.contains("xiaomi")||vendor.contains("redmi")||vendor.contains("poco")||vendor.contains("blackshark");}
     private boolean tryOpen(Intent i){try{startActivity(i);return true;}catch(ActivityNotFoundException|SecurityException e){return false;}}
     private void openXiaomiAutostart(){
@@ -305,7 +305,7 @@ public final class MainActivity extends Activity {
         if(PairState.state==PairState.State.BLOCKED)return "Wstrzymane przez administratora";
         if(!recent)return "Brak aktualnego połączenia z HA";
         if(!snap.optBoolean("automation_enabled"))return "Automatyka wyłączona w HA • "+TrackingService.status;
-        return (snap.optBoolean("test_mode")?"Tryb testowy • ":"Sterowanie z aplikacji niedostępne • ")+TrackingService.status+"\n"+snap.optString("reason","");
+        return TrackingService.status+"\n"+snap.optString("reason","");
     }
     private void startTracking(){
         render();

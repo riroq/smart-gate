@@ -50,16 +50,16 @@ def mobile_status_payload(phone, settings, gate, global_blocked, diagnostics, fr
     d = diagnostics or {}
     checks = d.get("checks", {}) if fresh else {}
     return {
-        "pairing": "active", "api_version": 3, "server_time": now,
+        "pairing": "active", "api_version": 4, "server_time": now,
         "name": phone.get("name", ""), "car": phone.get("car", ""),
         "gate_status": gate if gate in ("closed", "open", "opening", "closing", "unknown", "unavailable") else "unknown",
         "automation_enabled": bool(settings.get("automation_enabled")),
-        "test_mode": bool(settings.get("test_mode")),
-        "app_can_actuate": False, "locked": bool(phone.get("locked", True)),
+        "test_mode": False,  # compatibility for old clients; no simulation mode
+        "app_can_actuate": bool(settings.get("automation_enabled")), "locked": bool(phone.get("locked", True)),
         "global_blocked": bool(global_blocked), "report_fresh": bool(fresh),
         "checks": {k: bool(v) for k, v in checks.items() if k in (
             "gps_fresh", "gps_accurate", "bluetooth", "moving", "near_gate", "gate_closed", "unlocked", "zones_valid")},
         "reason": d.get("reason", "") if fresh else "Brak aktualnego raportu",
-        "last_simulated_open": phone.get("last_simulated_open"),
+        "last_open_command": phone.get("last_open_command"),
         "interval": settings.get("interval", 5),
     }
