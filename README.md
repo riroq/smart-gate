@@ -1,4 +1,6 @@
-# Smart Gate 1.0.0
+# Smart Gate 1.0.1
+
+Wersja 1.0.1: adres pliku panelu HA jest generowany z wersji manifestu, aby przeglądarka nie używała panelu z poprzedniego wydania. Android pozostaje w wersji 1.0.0.
 
 Integracja Home Assistant do automatycznego otwierania bramy z HA Companion i Smart Gate AK 52 Android. Brak trybu symulacji. Domyślnie automatyka jest wyłączona. Aktualizacja z 0.x zachowuje parowania, konfigurację, historię i blokadę globalną, ale wyłącza automatykę i ustawia blokady indywidualne do ponownego zatwierdzenia.
 

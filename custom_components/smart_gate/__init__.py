@@ -292,7 +292,12 @@ async def async_setup(hass, config):
     hass.http.register_view(StatusView())
     hass.http.register_view(UnpairView())
     websocket_api.async_register_command(hass, ws_manage)
-    await hass.http.async_register_static_paths([StaticPathConfig("/smart_gate_panel.js", str(Path(__file__).parent / "frontend" / "panel.js"), False)])
+    panel_file = Path(__file__).parent / "frontend" / "panel.js"
+    version = await hass.async_add_executor_job(
+        lambda: json.loads((Path(__file__).parent / "manifest.json").read_text(encoding="utf-8"))["version"])
+    panel_url = "/smart_gate_panel_" + version.replace(".", "_") + ".js"
+    await hass.http.async_register_static_paths([StaticPathConfig(panel_url, str(panel_file), False)])
+    hass.data[DOMAIN]["panel_url"] = panel_url
     return True
 
 async def async_setup_entry(hass, entry):
@@ -300,7 +305,7 @@ async def async_setup_entry(hass, entry):
     await m.load()
     hass.data[DOMAIN]["manager"] = m
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-    await panel_custom.async_register_panel(hass, frontend_url_path="smart-gate", webcomponent_name="smart-gate-panel", sidebar_title="Smart Gate", sidebar_icon="mdi:gate", module_url="/smart_gate_panel.js?v=056", require_admin=True)
+    await panel_custom.async_register_panel(hass, frontend_url_path="smart-gate", webcomponent_name="smart-gate-panel", sidebar_title="Smart Gate", sidebar_icon="mdi:gate", module_url=hass.data[DOMAIN]["panel_url"], require_admin=True)
     entry.async_on_unload(hass.bus.async_listen("state_changed", m.gate_event))
     entry.async_on_unload(async_track_time_interval(hass, m.tick, timedelta(seconds=1)))
     return True
