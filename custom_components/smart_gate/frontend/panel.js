@@ -1,8 +1,111 @@
+// Invitation exports stay in the administrator's browser. GitHub receives
+// only a public metadata request, never the invitation or HA address.
+const SG_RELEASES='https://github.com/riroq/smart-gate/releases';
+const SG_APK_PREFIX=SG_RELEASES+'/download/android-v';
+const SG_FALLBACK_APK=SG_APK_PREFIX+'1.0.0/Smart-Gate-AK52-1.0.0.apk';
+function sgLatestApk(releases){
+  if(!Array.isArray(releases))return null;
+  let best=null;
+  for(const release of releases){
+    if(!release||release.draft)continue;
+    const match=/^android-v(\d{1,4})\.(\d{1,4})\.(\d{1,4})$/.exec(release.tag_name||'');
+    if(!match)continue;
+    const version=match[0].slice(9),parts=match.slice(1).map(Number);
+    const url=SG_APK_PREFIX+version+'/Smart-Gate-AK52-'+version+'.apk';
+    if(!Array.isArray(release.assets)||!release.assets.some(a=>a?.name==='Smart-Gate-AK52-'+version+'.apk'&&a.browser_download_url===url&&a.size>0))continue;
+    if(!best||parts[0]>best.parts[0]||(parts[0]===best.parts[0]&&(parts[1]>best.parts[1]||(parts[1]===best.parts[1]&&parts[2]>best.parts[2]))))best={url,parts};
+  }
+  return best?.url||null;
+}
+async function sgLookupApk(){
+  const controller=new AbortController();
+  const timer=setTimeout(()=>controller.abort(),5000);
+  try{
+    const response=await fetch('https://api.github.com/repos/riroq/smart-gate/releases?per_page=100',{credentials:'omit',referrerPolicy:'no-referrer',signal:controller.signal,cache:'no-store'});
+    if(!response.ok)throw Error('release metadata unavailable');
+    const url=sgLatestApk(await response.json());
+    if(!url)throw Error('no APK found');
+    return {url,verified:true};
+  }catch(e){return {url:SG_FALLBACK_APK,verified:false};}
+  finally{clearTimeout(timer);}
+}
+function sgInviteExpiry(x){
+  return new Date(x.expires_at*1000).toLocaleString('pl-PL',{dateStyle:'medium',timeStyle:'short',timeZoneName:undefined})+' (czas lokalny nadawcy)';
+}
+function sgInvitationText(x,apk){
+  return ['🚘 SMART GATE AK 52','Zaproszenie do automatycznego otwierania bramy','Dla: '+x.name,'',
+    '📲 Pobierz aplikację na Androida:',apk,'',
+    'Kod parowania: '+x.code,'Adres serwera: '+x.url,'Ważny do: '+sgInviteExpiry(x),'',
+    '1. Zainstaluj aplikację.','2. Zeskanuj załączony kod QR lub wpisz adres i kod ręcznie.',
+    '3. Wybierz samochód i nadaj wymagane uprawnienia.','4. Włącz automatykę w aplikacji.',
+    'Zaproszenie jest jednorazowe. Nie przekazuj go innym osobom.'].join('\n');
+}
+function sgWrap(ctx,value,width){
+  // Split long URLs/names as well as regular prose; never crop secrets.
+  const lines=[];let line='';
+  for(const ch of String(value).replace(/[\r\n\t]/g,' ')){
+    if(line&&ctx.measureText(line+ch).width>width){lines.push(line);line=ch;}else line+=ch;
+  }
+  if(line)lines.push(line);
+  return lines;
+}
+async function sgInvitationPng(x,apk){
+  const qr= x.qr?await new Promise(resolve=>{
+    const im=new Image();
+    const timer=setTimeout(()=>resolve(null),3000);
+    im.onload=()=>{clearTimeout(timer);resolve(im);};
+    im.onerror=()=>{clearTimeout(timer);resolve(null);};
+    im.src='data:image/svg+xml;base64,'+x.qr;
+  }):null;
+  const canvas=document.createElement('canvas');canvas.width=1000;canvas.height=100;
+  let ctx=canvas.getContext('2d');if(!ctx)throw Error('Brak obsługi obrazu PNG.');
+  const w=canvas.width, left=76, max=w-2*left;
+  const groups=[
+    {text:'SMART GATE AK 52',font:'bold 55px sans-serif',color:'#70e1ef',line:68,space:6},
+    {text:'Zaproszenie do automatycznego otwierania bramy',font:'30px sans-serif',color:'#c5d9e5',line:42,space:24},
+    {text:'Dla: '+x.name,font:'bold 36px sans-serif',color:'#ffffff',line:47,space:24},
+    {qr:true},
+    {text:'Jednorazowy kod parowania',font:'27px sans-serif',color:'#a9c5d8',line:38,space:4},
+    {text:String(x.code),font:'bold 52px monospace',color:'#70e1ef',line:64,space:24},
+    {text:'Adres serwera: '+x.url,font:'29px sans-serif',color:'#ffffff',line:39,space:16},
+    {text:'Ważny do: '+sgInviteExpiry(x),font:'27px sans-serif',color:'#f8cf84',line:38,space:30},
+    {text:'JAK ROZPOCZĄĆ?',font:'bold 31px sans-serif',color:'#70e1ef',line:42,space:12},
+    {text:'1. Pobierz i zainstaluj aplikację Android.',font:'28px sans-serif',color:'#e1edf4',line:37,space:8},
+    {text:'2. Zeskanuj QR lub wpisz adres i kod ręcznie.',font:'28px sans-serif',color:'#e1edf4',line:37,space:8},
+    {text:'3. Wybierz samochód i nadaj uprawnienia.',font:'28px sans-serif',color:'#e1edf4',line:37,space:8},
+    {text:'4. Włącz automatykę w aplikacji.',font:'28px sans-serif',color:'#e1edf4',line:37,space:24},
+    {text:'Pobierz APK (klikalny link w wiadomości):',font:'bold 26px sans-serif',color:'#70e1ef',line:36,space:4},
+    {text:apk,font:'23px sans-serif',color:'#c5d9e5',line:32,space:24},
+    {text:'Nie przekazuj zaproszenia innym osobom.',font:'26px sans-serif',color:'#f8cf84',line:36,space:4}
+  ];
+  let height=72;
+  for(const group of groups){
+    if(group.qr){height+=qr?470:65;continue;}
+    ctx.font=group.font;group.lines=sgWrap(ctx,group.text,max);height+=group.lines.length*group.line+group.space;
+  }
+  canvas.height=height+52;ctx=canvas.getContext('2d');
+  ctx.fillStyle='#0c1d2b';ctx.fillRect(0,0,w,canvas.height);
+  ctx.fillStyle='#70e1ef';ctx.fillRect(0,0,w,12);
+  ctx.textBaseline='top';let y=72;
+  for(const group of groups){
+    if(group.qr){
+      if(qr){const size=440,x0=(w-size)/2;ctx.fillStyle='#ffffff';ctx.fillRect(x0-12,y-12,size+24,size+24);ctx.imageSmoothingEnabled=false;ctx.drawImage(qr,x0,y,size,size);y+=470;}
+      else{ctx.font='26px sans-serif';ctx.fillStyle='#f8cf84';ctx.fillText('QR niedostępny — użyj kodu ręcznego.',left,y);y+=65;}
+      continue;
+    }
+    ctx.font=group.font;ctx.fillStyle=group.color;
+    for(const line of group.lines){ctx.fillText(line,left,y);y+=group.line;}
+    y+=group.space;
+  }
+  const blob=await new Promise((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(Error('Nie udało się utworzyć PNG.')),'image/png'));
+  return new File([blob],'Smart-Gate-AK52-zaproszenie.png',{type:'image/png'});
+}
+
 class SmartGatePanel extends HTMLElement {
   constructor(){super();this.attachShadow({mode:'open'});this.ready=false;this._busy=false;}
   set hass(h){this._hass=h;if(this.isConnected&&!this.ready&&h?.user?.is_admin)this.init();if(this.tab==='map'&&this.mapCard&&h?.user?.is_admin)this.mapCard.hass=h;}
   connectedCallback(){if(this._hass?.user?.is_admin&&!this.ready)this.init();}
-  disconnectedCallback(){clearInterval(this.timer);clearTimeout(this.qrTimer);this.ready=false;this.activeInvite=null;this.mapCard=null;this.mapData=null;this.mapConfigKey=null;}
+  disconnectedCallback(){clearInterval(this.timer);clearTimeout(this.qrTimer);this.ready=false;this.activeInvite=null;this.inviteExport=null;this.mapCard=null;this.mapData=null;this.mapConfigKey=null;}
   call(action,extra={}){return this._hass.callWS({type:'smart_gate/manage',action,...extra});}
   el(tag,txt,cls){const n=document.createElement(tag);if(txt!==undefined)n.textContent=txt;if(cls)n.className=cls;return n;}
   button(text,fn){const b=this.el('button',text);b.onclick=()=>this.run(fn);return b;}
@@ -10,7 +113,7 @@ class SmartGatePanel extends HTMLElement {
   setStatus(node,message,error=false){node.textContent=message;node.className=error?'error':'success';node.setAttribute('role',error?'alert':'status');}
   async init(){this.ready=true;const r=this.shadowRoot;r.replaceChildren();
     const style=this.el('style');style.textContent=':host{display:block;color:var(--primary-text-color);background:var(--primary-background-color);height:100%;overflow:auto;font-family:inherit}main{max-width:900px;margin:auto;padding:20px}main.map-wide{max-width:none}.map-host{width:100%;min-width:0}.map-host map-card{display:block;width:100%}.map-legend{display:flex;gap:14px;flex-wrap:wrap;margin:12px 0}.map-legend span{display:inline-flex;align-items:center;gap:6px}.map-dot{width:12px;height:12px;border-radius:50%;display:inline-block;flex:none}.map-tools{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.map-tools button{margin:0}.map-tools select{width:auto;max-width:100%}.map-users{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr));gap:12px}.map-user{padding:8px 12px;border:1px solid var(--divider-color);border-radius:9px}.map-user p{margin:6px 0}section[hidden]{display:none}section{background:var(--card-background-color);border:1px solid var(--divider-color);border-radius:14px;padding:18px;margin:16px 0}h1{font-size:27px}h2{font-size:18px}label{display:block;margin:12px 0 4px}input,select,button{font:inherit;color:inherit;background:var(--card-background-color);border:1px solid var(--divider-color);border-radius:8px;padding:10px;box-sizing:border-box}input,select{width:100%}button{cursor:pointer;margin:6px 6px 0 0}button:hover{border-color:var(--primary-color)}button:disabled{opacity:.55;cursor:default}.success{color:var(--success-color,#2e9b55)}.muted{color:var(--secondary-text-color)}.phone{border-top:1px solid var(--divider-color);padding:12px 0}.error{color:var(--error-color,#d33)}img{width:min(240px,100%);background:white}.notice{border-left:4px solid var(--primary-color);padding-left:12px}';r.append(style);
-    const main=this.el('main');this.main=main;r.append(main);main.append(this.el('h1','Smart Gate 1.0.1'),this.modeNotice=this.el('p','Wczytywanie ustawień…','notice'));
+    const main=this.el('main');this.main=main;r.append(main);main.append(this.el('h1','Smart Gate 1.0.2'),this.modeNotice=this.el('p','Wczytywanie ustawień…','notice'));
     this.error=this.el('p','','error');main.append(this.error);
     const nav=this.el('div');nav.setAttribute('role','tablist');main.append(nav);
     this.tab='config';this.tabButtons={};this.groups={config:[],phones:[],history:[],map:[]};
@@ -270,7 +373,7 @@ class SmartGatePanel extends HTMLElement {
     if(navigator.clipboard?.writeText){try{await navigator.clipboard.writeText(value);return;}catch(e){}}
     const field=document.createElement('textarea');field.value=value;field.readOnly=true;this.qr.append(field);field.select();this.setStatus(this.pairStatus,'Schowek niedostępny. Skopiuj zaznaczony tekst ręcznie.',true);
   }
-  clearInvitation(){clearTimeout(this.qrTimer);this.activeInvite=null;this.qr.replaceChildren();}
+  clearInvitation(){clearTimeout(this.qrTimer);this.activeInvite=null;this.inviteExport=null;this.qr.replaceChildren();}
   showInvitation(x){
     this.clearInvitation();this.activeInvite=x.invite_id;
     const code=this.el('p',x.code);code.style.cssText='font-size:clamp(22px,5vw,34px);font-weight:700;letter-spacing:1px;overflow-wrap:anywhere;user-select:all';
@@ -279,8 +382,63 @@ class SmartGatePanel extends HTMLElement {
     const invitation='Smart Gate — zaproszenie do aplikacji\nAdres serwera: '+x.url+'\nKod parowania: '+x.code+'\nWażny do: '+expires;
     this.qr.append(this.el('h2','Kod parowania — '+(x.name||'')),code,this.el('label','Adres serwera'),url,this.el('p','Ważny do: '+expires,'muted'),this.button('Kopiuj kod',()=>this.copy(x.code)),this.button('Kopiuj adres i kod',()=>this.copy(invitation)),this.button('Ukryj kod',async()=>{this.clearInvitation();this.updatePairHint();}));
     if(x.qr){const im=this.el('img');im.src='data:image/svg+xml;base64,'+x.qr;im.alt='Kod QR parowania';im.onerror=()=>{im.remove();this.setStatus(this.pairStatus,'Obraz QR nie został wyświetlony. Kod ręczny pozostaje ważny.');};this.qr.append(this.el('p','Możesz też zeskanować kod QR w aplikacji:'),im);}
-    this.qr.append(this.el('p','Nie udostępniaj zaproszenia osobom postronnym. Możesz ponownie wyświetlić ważny kod z listy oczekujących zaproszeń.','muted'));
+    const shareBox=this.el('div');this.qr.append(shareBox);
+    const state={id:x.invite_id,x,apk:SG_FALLBACK_APK,file:null,ready:false};
+    this.inviteExport=state;
+    const status=this.el('p','Przygotowywanie zaproszenia i sprawdzanie wersji aplikacji…','muted');
+    const link=this.el('a','Pobierz aplikację Android');link.href=state.apk;link.target='_blank';link.rel='noopener noreferrer';link.referrerPolicy='no-referrer';
+    const share=this.button('Udostępnij zaproszenie',()=>this.shareInvitation(state));
+    const download=this.button('Pobierz zaproszenie jako PNG',()=>this.downloadInvitation(state));
+    const copyText=this.button('Kopiuj zaproszenie jako tekst',()=>{this.requireInvitation(state);return this.copy(sgInvitationText(x,state.apk));});
+    const copyImage=this.button('Kopiuj zaproszenie jako obraz',()=>this.copyInvitationImage(state));
+    share.disabled=download.disabled=copyImage.disabled=true;
+    shareBox.append(this.el('h2','Udostępnianie zaproszenia'),link,status,share,download,copyText,copyImage);
+    this.prepareInvitation(state,status,link,share,download,copyImage);
+    this.qr.append(this.el('p','Wyślij zaproszenie prywatnie do konkretnej osoby. Każdy, kto otrzyma kod, może użyć go jako pierwszy i uzyskać dostęp do automatyki bramy. Nie publikuj indywidualnych kodów w grupie.','muted'));
+    this.qr.append(this.el('p','Możesz ponownie wyświetlić ważny kod z listy oczekujących zaproszeń.','muted'));
     this.qrTimer=setTimeout(()=>this.clearInvitation(),Math.max(0,x.expires_at*1000-Date.now()));
+  }
+  requireInvitation(state){
+    if(this.inviteExport!==state||this.activeInvite!==state.id||Date.now()>=state.x.expires_at*1000)throw Error('Zaproszenie wygasło lub nie jest już wyświetlane.');
+  }
+  async prepareInvitation(state,status,link,share,download,copyImage){
+    const result=await sgLookupApk();
+    if(this.inviteExport!==state)return;
+    state.apk=result.url;link.href=result.url;
+    try{state.file=await sgInvitationPng(state.x,state.apk);}catch(e){state.file=null;}
+    if(this.inviteExport!==state)return;
+    state.ready=true;share.disabled=false;download.disabled=!state.file;copyImage.disabled=!state.file||!navigator.clipboard?.write||typeof ClipboardItem==='undefined';
+    status.textContent=(result.verified?'Sprawdzono link do najnowszego APK.':'Nie udało się sprawdzić aktualizacji — użyto znanego linku do wersji 1.0.0. Najnowsze wydania są na GitHubie.')+(state.file?' Zaproszenie gotowe.':' Obraz PNG niedostępny. Użyj zaproszenia tekstowego i widocznego QR.');
+    if(!navigator.share)status.textContent+=' Systemowe udostępnianie niedostępne — skopiuj tekst i pobierz obraz.';
+  }
+  downloadInvitation(state){
+    this.requireInvitation(state);
+    if(!state.file)throw Error('Obraz zaproszenia jest niedostępny.');
+    const a=this.el('a');const url=URL.createObjectURL(state.file);a.href=url;a.download=state.file.name;a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);
+    this.setStatus(this.pairStatus,'Przygotowano plik PNG do pobrania.');
+  }
+  async copyInvitationImage(state){
+    this.requireInvitation(state);
+    if(!state.file||!navigator.clipboard?.write||typeof ClipboardItem==='undefined')throw Error('Schowek obrazów niedostępny. Pobierz PNG.');
+    try{await navigator.clipboard.write([new ClipboardItem({'image/png':state.file})]);this.setStatus(this.pairStatus,'Obraz skopiowany. Wklej go do wybranej rozmowy.');}
+    catch(e){this.setStatus(this.pairStatus,'Nie udało się skopiować obrazu. Użyj przycisku Pobierz PNG.',true);}
+  }
+  async shareInvitation(state){
+    this.requireInvitation(state);
+    const text=sgInvitationText(state.x,state.apk),payload={title:'Smart Gate AK 52 – zaproszenie',text};
+    if(!navigator.share){
+      this.setStatus(this.pairStatus,'Systemowe udostępnianie niedostępne. Użyj przycisków kopiowania tekstu i pobierania PNG.',true);return;
+    }
+    // Image is prepared before the click to preserve transient activation.
+    let withFile=false;
+    if(state.file&&navigator.canShare){try{withFile=navigator.canShare({...payload,files:[state.file]});}catch(e){}}
+    try{
+      await navigator.share(withFile?{...payload,files:[state.file]}:payload);
+      this.setStatus(this.pairStatus,withFile?'Zaproszenie przekazane do systemowego udostępniania. Sprawdź, czy odbiorca otrzyma tekst i obraz.':'Udostępniono tekst. Kod QR możesz dołączyć osobno jako PNG.');
+    }catch(e){
+      if(e?.name==='AbortError')return;
+      this.setStatus(this.pairStatus,'Udostępnianie niedostępne. Skopiuj tekst i pobierz lub skopiuj PNG.',true);
+    }
   }
   async openPending(p,action){
     try{

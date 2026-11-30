@@ -1,4 +1,6 @@
-# Smart Gate 1.0.1
+# Smart Gate 1.0.2
+
+Wersja 1.0.2: udostępnianie zaproszeń przez systemowe menu, karta PNG z kodem QR, kopiowanie tekstu i obrazu, link do APK wybierany z publicznych wydań Androida. Karta powstaje lokalnie w przeglądarce. Przy braku obsługi Web Share API użyj kopiowania lub pobrania; komunikator może pominąć tekst lub załącznik. Przy niedostępnym GitHub API link wraca do znanego APK 1.0.0 z ostrzeżeniem. Nie publikuj jednorazowych zaproszeń na grupie, ponieważ każdy odbiorca może wykorzystać kod. Android pozostaje bez zmian.
 
 Wersja 1.0.1: adres pliku panelu HA jest generowany z wersji manifestu, aby przeglądarka nie używała panelu z poprzedniego wydania. Android pozostaje w wersji 1.0.0.
 
